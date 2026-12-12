@@ -4,7 +4,11 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.convert
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.option
 import com.linroid.kiff.Kiff
+import com.linroid.kiff.KiffOptions
 import com.linroid.kiff.PatchInfo
 import com.linroid.kiff.io.KiffFiles
 import kotlin.time.TimeSource
@@ -14,6 +18,7 @@ class CreateCommand : KiffCommand(name = "create") {
 
   override fun helpEpilog(context: Context) = DETECTION_HELP
 
+  private val settings by patchOptions()
   private val source by argument(help = "Original file")
   private val target by argument(help = "Updated file")
   private val patch by argument(help = "Patch file to write")
@@ -22,13 +27,24 @@ class CreateCommand : KiffCommand(name = "create") {
     requireFile(source)
     requireFile(target)
     val elapsed = measureMillis {
-      val info = Kiff.createPatch(source, target, patch)
+      val info = Kiff.createPatch(source, target, patch, settings)
       echo("Created $patch")
       echoInfo(info)
     }
     echo("  Took:        ${elapsed} ms")
   }
 }
+
+internal fun CliktCommand.patchOptions() = option(
+  "--max-format",
+  help = "Highest patch format the installed reader accepts (default 2, use 1 for Kiff 1.x)"
+).convert("VERSION") {
+  val version = it.toIntOrNull()
+  if (version == null || version !in Kiff.readableFormats) {
+    fail("Choose a supported format from ${Kiff.readableFormats.joinToString()}")
+  }
+  KiffOptions(maxFormatVersion = version)
+}.default(KiffOptions())
 
 class ApplyCommand : KiffCommand(name = "apply") {
   override fun help(context: Context) = "Restore a file from SOURCE and PATCH"

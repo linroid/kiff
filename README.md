@@ -179,6 +179,15 @@ Kiff.createPatch("foo-1.0.apk", "foo-1.1.apk", "foo.kiff")
 Kiff.applyPatch("foo-1.0.apk", "foo.kiff", "foo-1.1-restored.apk")
 ```
 
+The new reader accepts formats 1 and 2. By default Kiff uses format 2 only when remapping
+DEX references makes the complete patch smaller. The **installed** app applies the update.
+For a base release that embeds Kiff 1.x, cap the writer at format 1, including for the update
+that first installs the new reader.
+
+```kotlin
+val patch = Kiff.createPatch(source, target, KiffOptions(maxFormatVersion = 1))
+```
+
 ### How structure is detected
 
 `createPatch` looks at what the target is as a whole and describes it accordingly:
@@ -230,6 +239,10 @@ $ kiff info foo.patch
 ```
 
 `create` reads each file the way [the library](#how-structure-is-detected) does.
+
+Use `kiff create --max-format 1 old.apk new.apk update.kiff` for Kiff 1.x installs.
+`release` and `explain` accept the same option. The default limit is 2. `info` and `apply`
+read the version from the patch. A release manifest lists the actual format of each patch.
 
 `kiff changes foo-1.0.apk foo-1.1.apk` lists what differs entry by entry, without building a
 patch. For an APK it also groups the entries the way the package is built:
@@ -590,6 +603,13 @@ downloaded, such as a draft, as that release's version. Use `v1`, a release tag 
 branch. With `kiff-version` set, the action itself can move ahead of your apps, since the format
 comes from the kiff it runs.
 
+For a mix of Kiff 1.x and 2.x installs, pin the action's `kiff-version` to the reader in each
+source release, or use the oldest supported writer for the whole group. A 1.x reader refuses a
+format-2 patch. A 2.x reader applies both versions. When running the CLI directly, group the
+1.x sources in a `release --max-format 1` invocation. Use separate manifests for separate runs
+against the same target and combine their patch lists before publishing. A second run with the
+same manifest replaces that target's entry.
+
 Kiff after 0.2 packs a patch's region tree wherever that makes the patch smaller. That matters most
 for text: it took 10-19% off patches between 110 MiB R8 mapping files, against 1.0-1.5% off those
 between 72 MiB release APKs, which are packed all the same. The patch is still format 1, but Kiff
@@ -664,24 +684,33 @@ but changes with every Kiff release. Kiff 0.1.0 reads every file as plain bytes 
 
 ## How a patch is built
 
-[`FORMAT.md`](FORMAT.md) is the full specification, and `FormatVectorsTest` is what keeps it honest:
-patches frozen at this version of the format, with the inputs they were built from, asserting only
-that they still apply. Prose cannot fail; those can.
-
-
-A patch is a header, a tree of regions, and one stream of content:
+[`FORMAT.md`](FORMAT.md) specifies both versions. `FormatVectorsTest` and `DexRemapTest` apply
+frozen patches to their original inputs and check the result byte for byte.
 
 ```
 "KIFF"  4 bytes
 version 1 byte     patcher 1 byte       flags 1 byte
 source  varint size + CRC-32
 target  varint size + CRC-32
+remap   format 2 only, changes the source view for the tree
 tree    region tree, each region checksummed, packed where that is smaller
 content literals, packed with a built-in LZ77 + Huffman codec
 ```
 
 Sizes and the source offsets inside the tree are 64-bit varints, so a patch can describe inputs
 beyond 2 GB.
+
+Adding a method can renumber thousands of references to existing methods. For standalone DEX
+files and changed, uncompressed `.dex` entries paired by name in a ZIP or APK, Kiff aligns
+instructions with their references masked. It learns how IDs moved and records those changes
+once per DEX file. The reader uses the mapping to adjust references, member tables and code
+offsets in a private view of the original file. The ordinary delta corrects any prediction
+errors. The source checksum still covers the original file and the target checksum covers
+every restored byte, including the APK signature.
+
+This costs an additional encode and a copy of the source when a mapping looks promising.
+Kiff compares both complete patches, counting the compressed mapping, and keeps format 1 on
+a tie. The mapping is optional for the writer. An unfamiliar layout can use the usual delta.
 
 Each node of the tree covers a run of target bytes and says how it is described:
 
@@ -795,6 +824,11 @@ lengths, and those barely change. Reading the table column by column as differen
 absolutes into stable gaps. Only the format knows a region is a table, so a `Child` declares its row
 layout; the rearrangement itself is exact in both directions, so it risks nothing.
 
+For a large table Kiff also tries splitting the first field into bytes and the rest into fields
+of at most two bytes. A string length often fits in the low byte of a four-byte gap. Even if an
+insertion has thrown the rows out of step, three of those four bytes still agree. Comparing the
+low bytes together lets the matcher find the insertion and pick up the same lengths again.
+
 `DexFormat` is a worked example, and an honest one. A dex is mostly tables of offsets into itself,
 so adding a method renumbers everything after it and a byte search finds nothing to match: on a real
 pair of builds the two dex files account for 98% of the patch while costing 90% of their own size.
@@ -824,6 +858,11 @@ The delta instruction stream is a sequence of four instructions:
 `DIFF` is what keeps patches small for recompiled code. Long stretches of a new build are identical
 to the old one except for embedded offsets, so the differences are mostly zero and collapse in the
 content stream, where the same region emitted as literals would not compress at all.
+
+When the stream contains many zeroes, Kiff tries a second compression pass. It uses the first
+pass's Huffman code lengths to compare the cost in bits of literals and overlapping matches in
+64 KiB blocks. The dictionary spans blocks, and the smaller of the two complete streams wins.
+This takes extra time when creating a patch. The reader sees the same version-1 encoding.
 
 `TEXT` splits a region into lines that carry their own terminators, so concatenating them reproduces
 the bytes exactly - a trailing newline, or its absence, survives. It wins where byte matches
@@ -899,8 +938,9 @@ access on every target that has a file system (browser JS does not). Checksums a
 off a source, a chunk at a time, so a file is never read whole for them. The `ByteArray` overloads
 on `Kiff` are conveniences over `ByteArraySource`.
 
-Applying a patch never holds either file. A patch describes its target front to back, so the
-restore is written out as it is produced, and the source is addressed rather than read in:
+A streamed restore writes the target front to back and reads ranges of the source on demand.
+Format 2 also holds up to 32 MiB of remapped source ranges. Processing the mapping takes up to
+4 MiB of unpacked mapping data plus temporary lookup tables.
 
 ```kotlin
 Kiff.applyPatch(sourceFile, patch, target)   // target is a RestoreTarget
@@ -989,6 +1029,7 @@ Everything a caller needs is in `com.linroid.kiff`; the subpackages are the piec
 | --- | --- |
 | `com.linroid.kiff` | `Kiff`, `KiffOptions`, `KiffReports`, `PatchInfo`, `PatcherId`, `KiffException` |
 | `.delta` | the algorithm seam - `DeltaAlgorithm`, `DeltaScanner`, `DeltaSink` - plus the bundled rolling-hash search and the instruction codec |
+| `.dex` | DEX reference matching and format-2 source remapping |
 | `.io` | `SeekableSource`, `ByteArraySource`, `fileSource`, whole-file helpers |
 | `.format` | the patch container and its primitives: varint I/O, CRC-32, the content codec |
 | `.zip` / `.apk` | archive parsing and region encoding, each with the report type `KiffReports` returns |
@@ -1004,7 +1045,7 @@ built with Kotlin/Native, and the `jvm` build for anywhere else Java 17 runs.
 
 Kiff addresses both files through `SeekableSource` rather than reading them as streams, because a
 delta copies from arbitrary source offsets. Until the bundled search is converted to bounded memory,
-peak memory is still roughly source + target + patch + index.
+creation holds both inputs, the patch and the index, plus a source copy for DEX remapping.
 
 ## Building from source
 

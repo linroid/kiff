@@ -393,10 +393,15 @@ internal class ContainerEncoder(
       val text = textCandidate(span, sourceFrom, sourceTo, targetFrom, targetTo)
       if (text != null && text.cost < best.cost) best = text
     }
-    // A table only its format could recognise gets one more way of being read.
-    if (columns != null) {
+    // For tables, weigh the declared fields and a finer split of those same rows.
+    if (columns != null && sourceTo > sourceFrom && ColumnTransform.suits(columns, span.toInt())) {
       val rearranged = columnsCandidate(span, sourceFrom, sourceTo, targetFrom, targetTo, columns)
-      if (rearranged != null && rearranged.cost < best.cost) best = rearranged
+      if (rearranged.cost < best.cost) best = rearranged
+      val narrow = ColumnTransform.narrower(columns, span.toInt())
+      if (narrow != null) {
+        val split = columnsCandidate(span, sourceFrom, sourceTo, targetFrom, targetTo, narrow)
+        if (split.cost < best.cost) best = split
+      }
     }
 
     // Storing is only built once the unpacked sizes have not settled it, and then its packed size
@@ -453,8 +458,7 @@ internal class ContainerEncoder(
     targetFrom: Long,
     targetTo: Long,
     widths: List<Int>
-  ): Candidate? {
-    if (!ColumnTransform.suits(widths, span.toInt()) || sourceTo <= sourceFrom) return null
+  ): Candidate {
     val rearrangedSource =
       ColumnTransform.forward(source, sourceFrom.toInt(), sourceTo.toInt(), widths)
     val rearrangedTarget =

@@ -3,7 +3,9 @@ package com.linroid.kiff.format
 import com.linroid.kiff.structuredBytes
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ColumnTransformTest {
@@ -28,6 +30,18 @@ class ColumnTransformTest {
     )
     for (widths in layouts) {
       roundTrip(structuredBytes(widths.sum() * 40, seed = widths.sum()), widths)
+    }
+  }
+
+  @Test
+  fun narrowerFieldsPreserveRowBoundaries() {
+    // Include the method_ids layout and a custom format with odd field widths and a partial row.
+    val bytes = structuredBytes(16_387, seed = 16)
+    for (widths in listOf(listOf(2, 2, 4), listOf(4, 4, 4), listOf(3, 5))) {
+      val narrow = assertNotNull(ColumnTransform.narrower(widths, bytes.size))
+      assertEquals(widths.sum(), narrow.sum())
+      assertTrue(ColumnTransform.suits(narrow, bytes.size))
+      roundTrip(bytes, narrow)
     }
   }
 

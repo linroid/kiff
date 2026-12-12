@@ -2,6 +2,7 @@ package com.linroid.kiff.format
 
 import com.linroid.kiff.Kiff
 import com.linroid.kiff.KiffException
+import com.linroid.kiff.KiffOptions
 import com.linroid.kiff.PatcherId
 import com.linroid.kiff.io.ByteArrayRestoreTarget
 import com.linroid.kiff.io.ByteArraySource
@@ -19,18 +20,20 @@ class PatchFormatTest {
   private val target = structuredBytes(8_400, seed = 72)
 
   @Test
-  fun patchesAreWrittenAsVersionOne() {
+  fun ordinaryPatchesStayAtVersionOne() {
     assertEquals(1, Kiff.info(Kiff.createPatch(source, target)).formatVersion)
   }
 
   @Test
   fun unknownVersionsAreRejected() {
     val patch = Kiff.createPatch(source, target)
-    val future = patch.copyOf().also { it[VERSION_BYTE] = 2 }
+    val future = patch.copyOf().also { it[VERSION_BYTE] = 3 }
     val failure = assertFailsWith<KiffException.InvalidPatch> {
       Kiff.applyPatch(source, future)
     }
-    assertTrue("2" in failure.message.orEmpty(), failure.message.orEmpty())
+    assertTrue("version 3" in failure.message.orEmpty(), failure.message.orEmpty())
+    assertFailsWith<IllegalArgumentException> { KiffOptions(maxFormatVersion = 3) }
+    assertFailsWith<IllegalArgumentException> { KiffOptions(maxFormatVersion = 0) }
   }
 
   @Test
@@ -82,9 +85,9 @@ class PatchFormatTest {
     assertTrue(written in Kiff.readableFormats)
     // The version unknownVersionsAreRejected shows refused: an updater skipping by this set has to
     // skip exactly what applyPatch would turn down.
-    assertFalse(2 in Kiff.readableFormats)
+    assertFalse(3 in Kiff.readableFormats)
     // A packed tree is a flag within version 1, not a version of its own.
-    assertEquals(setOf(1), Kiff.readableFormats)
+    assertEquals(setOf(1, 2), Kiff.readableFormats)
   }
 
   @Test

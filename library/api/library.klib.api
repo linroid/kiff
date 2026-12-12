@@ -561,6 +561,7 @@ final class com.linroid.kiff.zip/ZipEntryChange { // com.linroid.kiff.zip/ZipEnt
 
 final class com.linroid.kiff/KiffOptions { // com.linroid.kiff/KiffOptions|null[0]
     constructor <init>(com.linroid.kiff.delta/DeltaAlgorithm = ..., com.linroid.kiff.region/RegionPlanner = ..., com.linroid.kiff.container/ContainerRegistry = ..., com.linroid.kiff.text/LineDiffAlgorithm = ...) // com.linroid.kiff/KiffOptions.<init>|<init>(com.linroid.kiff.delta.DeltaAlgorithm;com.linroid.kiff.region.RegionPlanner;com.linroid.kiff.container.ContainerRegistry;com.linroid.kiff.text.LineDiffAlgorithm){}[0]
+    constructor <init>(com.linroid.kiff.delta/DeltaAlgorithm = ..., com.linroid.kiff.region/RegionPlanner = ..., com.linroid.kiff.container/ContainerRegistry = ..., com.linroid.kiff.text/LineDiffAlgorithm = ..., kotlin/Int = ...) // com.linroid.kiff/KiffOptions.<init>|<init>(com.linroid.kiff.delta.DeltaAlgorithm;com.linroid.kiff.region.RegionPlanner;com.linroid.kiff.container.ContainerRegistry;com.linroid.kiff.text.LineDiffAlgorithm;kotlin.Int){}[0]
 
     final val algorithm // com.linroid.kiff/KiffOptions.algorithm|{}algorithm[0]
         final fun <get-algorithm>(): com.linroid.kiff.delta/DeltaAlgorithm // com.linroid.kiff/KiffOptions.algorithm.<get-algorithm>|<get-algorithm>(){}[0]
@@ -568,6 +569,8 @@ final class com.linroid.kiff/KiffOptions { // com.linroid.kiff/KiffOptions|null[
         final fun <get-containers>(): com.linroid.kiff.container/ContainerRegistry // com.linroid.kiff/KiffOptions.containers.<get-containers>|<get-containers>(){}[0]
     final val lineAlgorithm // com.linroid.kiff/KiffOptions.lineAlgorithm|{}lineAlgorithm[0]
         final fun <get-lineAlgorithm>(): com.linroid.kiff.text/LineDiffAlgorithm // com.linroid.kiff/KiffOptions.lineAlgorithm.<get-lineAlgorithm>|<get-lineAlgorithm>(){}[0]
+    final val maxFormatVersion // com.linroid.kiff/KiffOptions.maxFormatVersion|{}maxFormatVersion[0]
+        final fun <get-maxFormatVersion>(): kotlin/Int // com.linroid.kiff/KiffOptions.maxFormatVersion.<get-maxFormatVersion>|<get-maxFormatVersion>(){}[0]
     final val planner // com.linroid.kiff/KiffOptions.planner|{}planner[0]
         final fun <get-planner>(): com.linroid.kiff.region/RegionPlanner // com.linroid.kiff/KiffOptions.planner.<get-planner>|<get-planner>(){}[0]
 }

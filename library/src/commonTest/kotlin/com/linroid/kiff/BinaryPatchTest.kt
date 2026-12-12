@@ -154,6 +154,17 @@ class BinaryPatchTest {
   }
 
   @Test
+  fun aOneByteShiftCanRealignWithoutAnExactMatch() {
+    // A variable-length id grew, and references throughout the following data changed too.
+    val source = Random(41).nextBytes(32 * 1024)
+    val target = source.copyOf()
+    for (i in target.indices step 8) target[i] = (target[i] + 1).toByte()
+    val shifted = target.copyOfRange(0, 128) + byteArrayOf(1) + target.copyOfRange(128, target.size)
+    val size = assertRestores(patcher, source, shifted)
+    assertTrue(size < 512, "expected differences after a one-byte shift, got $size bytes")
+  }
+
+  @Test
   fun realignsOnlyWhenTheAlignmentHasCollapsed() {
     // Records renumbered by one: against its own source record each differs by the same small
     // amounts, which pack to almost nothing, while the record after it agrees in more bytes - its

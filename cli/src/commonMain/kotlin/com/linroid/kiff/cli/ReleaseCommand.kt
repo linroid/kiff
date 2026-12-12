@@ -47,6 +47,7 @@ class ReleaseCommand : KiffCommand(name = "release") {
     could not be created or verified. The others are still written and listed.
   """.trimIndent() + "\n\n" + DETECTION_HELP
 
+  private val settings by patchOptions()
   private val target by option("--to", help = "The release's file, as FILE or LABEL=FILE")
     .convert("FILE") { labeled(it) }
     .required()
@@ -156,7 +157,7 @@ class ReleaseCommand : KiffCommand(name = "release") {
 
   private fun releaseOrThrow(source: Labeled, name: String, targetPrint: Fingerprint): Outcome {
     val path = join(out, name)
-    val info = Kiff.createPatch(source.path, target.path, path)
+    val info = Kiff.createPatch(source.path, target.path, path, settings)
     var kept = false
     try {
       if (!noVerify) verify(source.path, path, targetPrint)

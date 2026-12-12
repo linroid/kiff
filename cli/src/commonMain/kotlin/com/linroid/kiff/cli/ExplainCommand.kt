@@ -18,6 +18,7 @@ import com.linroid.kiff.region.RegionReport
 class ExplainCommand : KiffCommand(name = "explain") {
   override fun help(context: Context) = "Show where a patch's bytes go, region by region"
 
+  private val settings by patchOptions()
   private val all by option("--all", help = "List every region, not just the costly ones").flag()
   private val tree by option(
     "--tree",
@@ -34,12 +35,12 @@ class ExplainCommand : KiffCommand(name = "explain") {
 
     // The patch is the one `kiff create` makes; only the grouping by kind is for APKs alone.
     if (KiffReports.isApk(sourceBytes) || KiffReports.isApk(targetBytes)) {
-      val report = KiffReports.explainApk(sourceBytes, targetBytes)
+      val report = KiffReports.explainApk(sourceBytes, targetBytes, settings)
       echoTotals(report.regions)
       echoKinds(report)
       echoRegions(report.regions)
     } else {
-      val report = KiffReports.explain(sourceBytes, targetBytes)
+      val report = KiffReports.explain(sourceBytes, targetBytes, settings)
       echoTotals(report)
       echoRegions(report)
     }

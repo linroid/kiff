@@ -26,6 +26,19 @@ class InfoCommandTest {
   }
 
   @Test
+  fun createAcceptsTheInstalledFormatAndRejectsUnknownOnes() {
+    val source = dir.file("source", byteArrayOf(1))
+    val target = dir.file("target", byteArrayOf(2))
+    val patch = dir.resolve("patch.kiff").toString()
+    val created = capture("create", "--max-format", "1", source, target, patch)
+    assertEquals(0, created.status, created.err)
+    assertTrue("format v1" in created.out)
+    val rejected = capture("create", "--max-format", "3", source, target, patch)
+    assertTrue(rejected.status != 0)
+    assertTrue("--max-format" in rejected.err, rejected.err)
+  }
+
+  @Test
   fun aPatchWhoseTreeIsPackedSaysSo() {
     // An insertion every few dozen bytes takes an instruction each, which is the tree that packs.
     val source = Random(1).nextBytes(40_000)

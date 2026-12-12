@@ -58,15 +58,21 @@ class TestDexBuilder {
 }
 
 /**
- * A `string_ids` table: [rows] offsets of strings 11 to 17 bytes long, the first at [firstOffset].
+ * A `string_ids` table of [rows] offsets, starting at [firstOffset]. [lengthAt] gives the
+ * length of each string in bytes, by default 11 to 17.
  * With [insertAt], a 64-byte string goes in at that row, so every offset after it moves by 64.
  */
-fun stringIdTable(rows: Int, insertAt: Int? = null, firstOffset: Int = 500): ByteArray {
+fun stringIdTable(
+  rows: Int,
+  insertAt: Int? = null,
+  firstOffset: Int = 500,
+  lengthAt: (Int) -> Int = { 11 + it % 7 }
+): ByteArray {
   val offsets = ArrayList<Int>(rows + 1)
   var value = firstOffset
   for (row in 0 until rows) {
     offsets += value
-    value += 11 + (row % 7)
+    value += lengthAt(row)
   }
   if (insertAt != null) {
     val inserted = offsets[insertAt]

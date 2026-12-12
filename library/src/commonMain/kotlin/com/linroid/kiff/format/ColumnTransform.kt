@@ -18,6 +18,24 @@ package com.linroid.kiff.format
  */
 internal object ColumnTransform {
 
+  /**
+   * A second layout for tables sorted on the first field, such as dex method ids. The low byte
+   * holds most of the changes in a sorted key. Keeping the high bytes beside it can hide a
+   * shifted row from the matcher, since even the wrong row agrees on most bytes. Other ids are
+   * often 16-bit values in 32-bit fields, so also separate their mostly constant upper halves.
+   */
+  fun narrower(widths: List<Int>, length: Int): List<Int>? {
+    // On small tables an extra scan and pack saves little, even when this layout wins.
+    if (length < 8 * 1024) return null
+    return buildList {
+      for ((index, width) in widths.withIndex()) {
+        val unit = if (index == 0) 1 else 2
+        repeat(width / unit) { add(unit) }
+        if (width % unit != 0) add(1)
+      }
+    }.takeIf { it != widths }
+  }
+
   /** Columns to differences, row-major to column-major. */
   fun forward(bytes: ByteArray, from: Int, to: Int, widths: List<Int>): ByteArray {
     val width = widths.sum()

@@ -1,5 +1,6 @@
 package com.linroid.kiff
 
+import com.linroid.kiff.dex.DexRemap
 import com.linroid.kiff.format.ByteReader
 import com.linroid.kiff.format.Crc32
 import com.linroid.kiff.format.PatchFormat
@@ -14,7 +15,7 @@ import com.linroid.kiff.io.toIntIndex
  * Applies patches, every one the same way: what the target was taken to be when the patch was
  * built is recorded in its tree, so nothing here needs to know it.
  *
- * Applying reads the source a chunk at a time and never holds it.
+ * Applying reads the source a chunk at a time. Format 2 keeps the remapped slices in memory.
  */
 internal object PatchRestorer {
 
@@ -22,7 +23,7 @@ internal object PatchRestorer {
     val reader = ByteReader(patch)
     val header = checkedHeader(source, reader)
     val collected = ByteArrayRestoreTarget(header.targetSize.toIntIndex("Target size"))
-    restore(source, patch, header, reader.offset, collected)
+    restore(source, patch, header, reader, collected)
     return collected.toByteArray()
   }
 
@@ -37,7 +38,7 @@ internal object PatchRestorer {
   fun apply(source: SeekableSource, patch: ByteArray, target: RestoreTarget) {
     val reader = ByteReader(patch)
     val header = checkedHeader(source, reader)
-    restore(source, patch, header, reader.offset, target)
+    restore(source, patch, header, reader, target)
   }
 
   /** Reads the header and refuses a source that is not the one the patch was built against. */
@@ -62,13 +63,16 @@ internal object PatchRestorer {
     source: SeekableSource,
     patch: ByteArray,
     header: PatchFormat.Header,
-    payloadFrom: Int,
+    reader: ByteReader,
     target: RestoreTarget
   ) {
+    val view = if (header.version == PatchFormat.DEX_REMAP) {
+      DexRemap.read(source, reader)
+    } else source
     val targetCrc = PatchPayload.apply(
-      source = source,
+      source = view,
       patch = patch,
-      from = payloadFrom,
+      from = reader.offset,
       targetSize = header.targetSize,
       checksums = header.regionChecksums,
       out = target,
