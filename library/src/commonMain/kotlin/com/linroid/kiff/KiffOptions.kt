@@ -3,6 +3,7 @@ package com.linroid.kiff
 import com.linroid.kiff.container.ContainerRegistry
 import com.linroid.kiff.delta.DeltaAlgorithm
 import com.linroid.kiff.delta.RollingHashAlgorithm
+import com.linroid.kiff.format.PatchFormat
 import com.linroid.kiff.region.RegionPlanner
 import com.linroid.kiff.region.TextAwareRegionPlanner
 import com.linroid.kiff.text.LineDiffAlgorithm
@@ -11,8 +12,7 @@ import com.linroid.kiff.text.MyersDiffAlgorithm
 /**
  * How [Kiff.createPatch] builds a patch.
  *
- * None of it is recorded in the patch. Each setting changes how the target is described, never how
- * a description is read, so a patch built with any of them applies with no options at all.
+ * The reader needs no options. Each patch declares the version required to apply it.
  */
 public class KiffOptions(
   /** The byte search inside every region. Any algorithm works with any structure. */
@@ -27,5 +27,19 @@ public class KiffOptions(
    */
   public val containers: ContainerRegistry = NestedContainers,
   /** The line diff behind regions described as text. */
-  public val lineAlgorithm: LineDiffAlgorithm = MyersDiffAlgorithm()
-)
+  public val lineAlgorithm: LineDiffAlgorithm = MyersDiffAlgorithm(),
+  /** Highest patch version the receiving reader supports. Use 1 for Kiff 1.x installs. */
+  public val maxFormatVersion: Int = PatchFormat.LATEST
+) {
+  init {
+    require(maxFormatVersion in PatchFormat.SUPPORTED) { "Unknown patch format $maxFormatVersion" }
+  }
+
+  /** Retain the original four-argument constructor and its default arguments. */
+  public constructor(
+    algorithm: DeltaAlgorithm = RollingHashAlgorithm,
+    planner: RegionPlanner = TextAwareRegionPlanner,
+    containers: ContainerRegistry = NestedContainers,
+    lineAlgorithm: LineDiffAlgorithm = MyersDiffAlgorithm()
+  ) : this(algorithm, planner, containers, lineAlgorithm, PatchFormat.LATEST)
+}

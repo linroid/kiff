@@ -151,25 +151,30 @@ internal class RollingHashScanner(private val index: MatchIndex) : DeltaScanner 
    * agrees in more bytes, by differences that pack far worse - so agreeing in more bytes is no
    * reason to move.
    *
-   * Only even shifts are tried. Dex code moves in two-byte units, and on the release builds this
-   * was measured on, trying odd shifts as well took twice the searching for a tenth of a percent,
-   * and made one patch larger.
+   * Variable-length ids in dex class data can grow by just one byte. Check every nearby shift
+   * for those, then step in two-byte units for code. Require a second chunk for an odd shift
+   * so a single coincidental match in a run of padding does not pull the scanner off its grid.
    */
   private fun realign(target: ByteArray, position: Int, to: Int, alignment: Int): Int {
     if (!collapsed(target, position, to, position + alignment)) return alignment
-    var distance = REALIGN_STEP
+    var distance = 1
     while (distance <= REALIGN_RADIUS) {
       val before = alignment - distance
-      if (chunkAgrees(target, position, to, position + before, DeltaOp.DIFF_EQUAL_TO_START)) {
-        return before
-      }
+      if (holds(target, position, to, before, distance)) return before
       val after = alignment + distance
-      if (chunkAgrees(target, position, to, position + after, DeltaOp.DIFF_EQUAL_TO_START)) {
-        return after
-      }
-      distance += REALIGN_STEP
+      if (holds(target, position, to, after, distance)) return after
+      distance += if (distance < 8) 1 else 2
     }
     return alignment
+  }
+
+  private fun holds(target: ByteArray, position: Int, to: Int, shift: Int, distance: Int): Boolean {
+    if (!chunkAgrees(target, position, to, position + shift, DeltaOp.DIFF_EQUAL_TO_START)) {
+      return false
+    }
+    if (distance % 2 == 0) return true
+    val next = position + DeltaOp.DIFF_CHUNK
+    return chunkAgrees(target, next, to, next + shift, DeltaOp.DIFF_EQUAL_TO_CONTINUE)
   }
 
   /** Whether at most [COLLAPSED] of the next [COLLAPSE_WINDOW] bytes agree at [sourcePosition]. */
@@ -235,7 +240,6 @@ internal class RollingHashScanner(private val index: MatchIndex) : DeltaScanner 
      * does, and 256 adds only a little more for noticeably more encode time.
      */
     const val REALIGN_RADIUS = 128
-    const val REALIGN_STEP = 2
 
     /** An alignment has collapsed when no more than a quarter of the bytes ahead agree. */
     const val COLLAPSE_WINDOW = 128

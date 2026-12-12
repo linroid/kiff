@@ -16,44 +16,19 @@ import com.linroid.kiff.KiffException
  * distance buckets are deflate's thirty, extended by ten to reach a 1 MiB window; the length
  * buckets are Kiff's own, thirty-two of them covering 4 to 4,119 bytes.
  *
- * ## What is left, measured on the content stream of a patch between two 72 MiB release APKs
- *
- * ```
- * this codec          3,629,093   37.6% of the raw stream
- * matching greedily   3,702,995   +2.0% against this
- * gzip -9             3,517,344   -3.1%
- * zstd -19            3,101,886  -14.5%
- * brotli -q 11        2,926,167  -19.4%
- * xz -9e              2,874,328  -20.8%
- * ```
- *
- * Three things follow, and each of them cost an experiment to learn.
- *
- * Being within 3.1% of gzip is the Huffman layer doing its job, and matching lazily as gzip does
- * closed two of the five points greedy matching left. Closing the rest means deeper chains and
- * coding the code lengths rather than writing them flat, which is fiddly work for very little.
- *
- * A larger window is not the lever, however tempting it looks with a 1 MiB window over a 9 MB
- * stream. Giving zstd a 128 MB window instead of its usual one is worth 0.04%: a patch's content
- * is differences and literals, which repeat locally and not across megabytes.
- *
- * The remaining fifth is the entropy coder itself. What xz, brotli and zstd have that this does
- * not is a range coder driven by context models, rather than one static Huffman tree per alphabet.
- * That is a substantially larger codec than this one, and it is where the next 20% is - not in the
- * matching, not in the window, and not in splitting the stream up, which [PatchPayload] records
- * the measurement for.
+ * On rebuilt dex files the difference stream is mostly zeroes punctuated by changed references.
+ * Many matches compete for those zeroes. [parseBlocks] uses the first pass's code lengths to
+ * price different ways of covering them, still writing the same LZ77 and Huffman stream.
  */
 internal object LzHuffman {
 
-  /** Packs [data] as a patch stores it, matching lazily: see [match]. */
+  /** Packs [data] as a patch stores it. */
   fun compress(data: ByteArray): ByteArray = pack(data, lazy = true)
 
   /**
    * About what [compress] packs [data] to, for weighing one way of describing bytes against
-   * another. It matches greedily, which packs about 2% larger but ranks the alternatives as well,
-   * and the encoder packs several alternatives for every region it writes. Weighing lazily too was
-   * measured: on APKs it doubled the time lazy matching adds to creating a patch, and the two
-   * patches of six it changed both came out larger, by under 0.02%.
+   * another. The encoder weighs several alternatives per region, so only the final stream gets
+   * the more expensive search.
    */
   fun estimate(data: ByteArray): Int = pack(data, lazy = false).size
 
@@ -68,11 +43,29 @@ internal object LzHuffman {
     if (data.isEmpty()) return ByteArray(0)
     val tokens = Tokens(data.size)
     match(data, tokens, lazy)
+    val literalBits = codeLengths(tokens.literalFrequencies, MAX_CODE_BITS)
+    val distanceBits = codeLengths(tokens.distanceFrequencies, MAX_CODE_BITS)
+    val first = encode(tokens, data.size, literalBits, distanceBits)
+    // Pay for a second search only on substantial difference streams. Skip both noise and
+    // very long runs that the first pass already packed to almost nothing.
+    if (
+      !lazy || data.size < BLOCK_SIZE || first.size < data.size / 64 ||
+      data.count { it == 0.toByte() } < data.size / 4
+    ) return first
 
-    val literalLengths = codeLengths(tokens.literalFrequencies, MAX_CODE_BITS)
-    val distanceLengths = codeLengths(tokens.distanceFrequencies, MAX_CODE_BITS)
+    tokens.clear()
+    parseBlocks(data, tokens, literalBits, distanceBits)
+    val second = encode(tokens, data.size)
+    return if (second.size < first.size) second else first
+  }
 
-    val out = BitWriter(data.size / 3 + 64)
+  private fun encode(
+    tokens: Tokens,
+    size: Int,
+    literalLengths: IntArray = codeLengths(tokens.literalFrequencies, MAX_CODE_BITS),
+    distanceLengths: IntArray = codeLengths(tokens.distanceFrequencies, MAX_CODE_BITS)
+  ): ByteArray {
+    val out = BitWriter(size / 3 + 64)
     for (length in literalLengths) out.write(length, CODE_LENGTH_BITS)
     for (length in distanceLengths) out.write(length, CODE_LENGTH_BITS)
 
@@ -188,6 +181,14 @@ internal object LzHuffman {
     private var matchCount = 0
 
     init {
+      literalFrequencies[END] = 1
+    }
+
+    fun clear() {
+      literalCount = 0
+      matchCount = 0
+      literalFrequencies.fill(0)
+      distanceFrequencies.fill(0)
       literalFrequencies[END] = 1
     }
 
@@ -315,6 +316,132 @@ internal object LzHuffman {
         tokens.literal(data[position].toInt() and 0xFF)
         position++
       }
+    }
+  }
+
+  /**
+   * Finds a low-cost path through each block. At each byte we can emit a literal or any prefix
+   * of a match. A short, nearby match can be cheaper than the longest one, especially if it
+   * ends just where a good match for the next changed reference starts.
+   *
+   * The dictionary spans blocks. Only the path is bounded, so its memory and the largest cost
+   * in bits stay small even for a large patch. Blocks leave no markers in the stream.
+   */
+  private fun parseBlocks(
+    data: ByteArray,
+    tokens: Tokens,
+    literalBits: IntArray,
+    distanceBits: IntArray
+  ) {
+    // Symbols missing from the first pass still have a price. The winning parse gets new trees.
+    for (i in literalBits.indices) if (literalBits[i] == 0) literalBits[i] = MAX_CODE_BITS
+    for (i in distanceBits.indices) if (distanceBits[i] == 0) distanceBits[i] = MAX_CODE_BITS
+    val lengthBits = IntArray(MAX_MATCH + 1) { length ->
+      val index = lengthIndexOf(length)
+      literalBits[LITERALS + 1 + index] + LENGTH_EXTRA[index]
+    }
+    val cost = IntArray(BLOCK_SIZE + 1)
+    val lengths = IntArray(BLOCK_SIZE + 1)
+    val distances = IntArray(BLOCK_SIZE + 1)
+    val dictionary = MatchChains(data)
+    var start = 0
+    while (start < data.size) {
+      val size = minOf(BLOCK_SIZE, data.size - start)
+      cost.fill(Int.MAX_VALUE)
+      cost[0] = 0
+      var at = 0
+      while (at < size) {
+        val position = start + at
+        val literal = cost[at] + literalBits[data[position].toInt() and 0xFF]
+        if (literal < cost[at + 1]) {
+          cost[at + 1] = literal
+          lengths[at + 1] = 1
+        }
+        val limit = minOf(MAX_MATCH, size - at)
+        val longest = dictionary.find(position, limit) { distance, first, last ->
+          val index = distanceIndexOf(distance)
+          val base = cost[at] + distanceBits[index] + DISTANCE_EXTRA[index]
+          for (length in first..last) {
+            val end = at + length
+            val bits = base + lengthBits[length]
+            if (bits < cost[end]) {
+              cost[end] = bits
+              lengths[end] = length
+              distances[end] = distance
+            }
+          }
+        }
+        // Searching again at every byte of a long run would repeatedly find the same run.
+        val step = if (longest >= LONG_MATCH) longest else 1
+        for (i in 1 until step) dictionary.insert(position + i)
+        at += step
+      }
+
+      // Walk the cheapest path backwards, reusing the costs as forward links for replay.
+      at = size
+      while (at > 0) {
+        val before = at - lengths[at]
+        cost[before] = at
+        at = before
+      }
+      while (at < size) {
+        val end = cost[at]
+        if (end == at + 1) tokens.literal(data[start + at].toInt() and 0xFF)
+        else tokens.match(end - at, distances[end])
+        at = end
+      }
+      start += size
+    }
+  }
+
+  /**
+   * Keep the nearest four-byte hit and chain eight-byte hits. Chaining on four zeroes spends
+   * the whole probe budget on short runs before reaching the next interesting difference.
+   */
+  private class MatchChains(private val data: ByteArray) {
+    private val short = IntArray(HASH_SIZE) { -1 }
+    private val head = IntArray(HASH_SIZE) { -1 }
+    private val previous = IntArray(windowFor(data.size))
+    private val mask = previous.size - 1
+
+    /** Records both hashes and returns the previous position with the short hash. */
+    fun insert(position: Int): Int {
+      if (data.size - position < MIN_MATCH) return -1
+      val hash = hash4(data, position)
+      val nearest = short[hash]
+      short[hash] = position
+      if (data.size - position >= 8) {
+        val slot = (hash * 31 + hash4(data, position + 4)) and (HASH_SIZE - 1)
+        previous[position and mask] = head[slot]
+        head[slot] = position
+      }
+      return nearest
+    }
+
+    inline fun find(position: Int, limit: Int, offer: (Int, Int, Int) -> Unit): Int {
+      val nearest = insert(position)
+      if (limit < MIN_MATCH || nearest < 0 || position - nearest > previous.size) return 0
+      var candidate = nearest
+      var best = MIN_MATCH - 1
+      // Visit the nearest hit first, then offer only the extra lengths each older hit reaches.
+      var link = position
+      for (probe in 0..MAX_CHAIN) {
+        if (probe > 0) {
+          if (limit < 8) break
+          candidate = previous[link and mask]
+          if (candidate < 0 || position - candidate >= previous.size) break
+          link = candidate
+          if (candidate == nearest) continue
+        }
+        if (data[candidate + best] != data[position + best]) continue
+        val length = matchLength(data, candidate, position, limit)
+        if (length > best) {
+          offer(position - candidate, best + 1, length)
+          best = length
+          if (best == limit || best >= LONG_MATCH) break
+        }
+      }
+      return best
     }
   }
 
@@ -527,6 +654,8 @@ internal object LzHuffman {
   private const val HASH_BITS = 17
   private const val HASH_SIZE = 1 shl HASH_BITS
   private const val MAX_CHAIN = 24
+  private const val BLOCK_SIZE = 64 * 1024
+  private const val LONG_MATCH = 48
 
   /** The most elements an array may hold on any platform. */
   private const val LARGEST_ARRAY = Int.MAX_VALUE - 8
@@ -602,9 +731,11 @@ internal object LzHuffman {
   }
 
   private fun distanceIndexOf(distance: Int): Int {
-    var index = DISTANCE_BASE.size - 1
-    while (index > 0 && DISTANCE_BASE[index] > distance) index--
-    return index
+    // After the first four distances each power of two spans two equal-sized buckets.
+    val offset = distance - 1
+    if (offset < 4) return offset
+    val highBit = 31 - offset.countLeadingZeroBits()
+    return 2 * highBit + ((offset ushr (highBit - 1)) and 1)
   }
 
   private fun windowFor(size: Int): Int {
@@ -621,10 +752,14 @@ internal object LzHuffman {
     return ((value * -1640531527) ushr (32 - HASH_BITS)) and (HASH_SIZE - 1)
   }
 
-  private fun matchLength(data: ByteArray, candidate: Int, position: Int): Int {
+  private fun matchLength(
+    data: ByteArray,
+    candidate: Int,
+    position: Int,
+    limit: Int = minOf(data.size - position, MAX_MATCH)
+  ): Int {
     var length = 0
-    val max = minOf(data.size - position, MAX_MATCH)
-    while (length < max && data[candidate + length] == data[position + length]) {
+    while (length < limit && data[candidate + length] == data[position + length]) {
       length++
     }
     return length

@@ -13,7 +13,8 @@ import com.linroid.kiff.PatcherId
  * flags   1 byte
  * varint  source size    u32 source CRC-32
  * varint  target size    u32 target CRC-32
- * payload delta stream
+ * source remapping (version 2 only)
+ * payload region tree and content
  * ```
  *
  * Sizes and the source offsets inside the delta are 64-bit varints, so a patch can describe
@@ -24,10 +25,13 @@ import com.linroid.kiff.PatcherId
  */
 internal object PatchFormat {
 
+  /** The original format, still used whenever no source remapping is needed. */
   const val VERSION = 1
+  const val DEX_REMAP = 2
+  const val LATEST = DEX_REMAP
 
   /** Versions this build can read. */
-  val SUPPORTED = setOf(VERSION)
+  val SUPPORTED = setOf(VERSION, DEX_REMAP)
 
   private val magic = byteArrayOf(0x4B, 0x49, 0x46, 0x46)
 
@@ -65,10 +69,11 @@ internal object PatchFormat {
     sourceCrc32: UInt,
     targetSize: Long,
     targetCrc32: UInt,
-    flags: Int = 0
+    flags: Int = 0,
+    version: Int = VERSION
   ) {
     out.writeBytes(magic)
-    out.writeByte(VERSION)
+    out.writeByte(version)
     out.writeByte(patcher.code)
     out.writeByte(flags)
     out.writeVarLong(sourceSize)

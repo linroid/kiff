@@ -11,6 +11,7 @@ import com.linroid.kiff.format.RegionEncoding
 import com.linroid.kiff.io.asSource
 import com.linroid.kiff.structuredBytes
 import com.linroid.kiff.zip.TestZipBuilder
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -159,6 +160,21 @@ class DexFormatTest {
       table.encoding,
       "a table of shifting offsets should be read as columns of differences"
     )
+  }
+
+  @Test
+  fun anInsertedStringDoesNotHideTheRestOfALargeOffsetTable() {
+    // Gaps fit in one byte. A shifted table still agrees on three bytes of every gap, enough
+    // for a difference run to keep comparing the wrong rows unless the low bytes are separated.
+    val rows = 12_000
+    fun apk(insertAt: Int? = null): ByteArray {
+      val random = Random(45)
+      val table = stringIdTable(rows, insertAt) { random.nextInt(3, 70) }
+      val dex = TestDexBuilder().section(0x0001, table).build()
+      return TestApkBuilder().manifest().dex("classes.dex", dex).build()
+    }
+    val size = assertRestores(asApk(), apk(), apk(insertAt = 100))
+    assertTrue(size < rows / 3, "one new string cost $size bytes")
   }
 
   @Test

@@ -1,16 +1,10 @@
-# The Kiff patch format, version 1
+# The Kiff patch format, version 2
 
 A patch turns one file into another, byte for byte. This describes what is in one.
 
-Version 1 is final as of Kiff 1.0.0. Kiff 0.1.0 and 0.2.0, released before it, wrote version-1
-patches too, and every later release still reads them; [Versions and flags](#versions-and-flags)
-says what changed in version 1 since, and what is left room for.
-
-This document is the specification: a reader built from it alone applies every version-1 patch.
-The frozen vectors in `FormatVectorsTest` are its conformance tests. A format that lives only in
-code drifts from its own documentation and the drift is silent — Tinker's bundled bspatch still
-says bzip2 in its header comments while the code has always read gzip — which is why the vectors
-exist. Where one disagrees with this document, one of them has a bug.
+This specification covers versions 1 and 2. Version 2 adds a DEX remapping block between the
+header and the payload. Both versions use the same flags, region tree and content encodings.
+The frozen patches in `FormatVectorsTest` and `DexRemapTest` exercise the two versions.
 
 `varint` is LEB128: seven bits per byte, low group first, at most 64 bits. `svarint` is the same
 over a zig-zag encoding, so small negatives stay short. The only fixed-width integers are CRC-32s,
@@ -22,11 +16,12 @@ table are data rather than framing, and are read little-endian, as [COLUMNS](#co
 
 ```
 "KIFF"    4 bytes
-version   1 byte      = 1
+version   1 byte      = 1 or 2
 patcher   1 byte      binary = 1, zip = 2, apk = 3: what the writer took the target to be
 flags     1 byte
 source    varint size, u32 CRC-32 (big-endian)
 target    varint size, u32 CRC-32 (big-endian)
+remap     only in version 2
 payload
 ```
 
@@ -91,6 +86,106 @@ A writer writes the lowest version that can express the patch, so a patch that u
 stays readable by older readers. That matters most where a patch updates the software that applies
 it: the reader is the one in the release being replaced.
 
+## DEX remapping (version 2)
+
+First check the size and CRC-32 of the original source. The block defines an equal-length view
+of that source. Every source read in the payload, including a read for `TEXT` or `COLUMNS`, uses
+the view. Only the ranges specified below change. Checksums of target bytes work as in version 1.
+The ranges are explicit, so the reader needs neither a ZIP directory nor a DEX header.
+
+```
+varint  unpacked size, 1 through 4,194,304
+varint  stored size, 1 through unpacked size
+bytes   stored block
+```
+
+Equal sizes mean the block is stored verbatim. A smaller stored size means one independent
+[LZ77 + Huffman stream](#the-lz77--huffman-stream), subject to the same expansion bound and
+end checks as packed content. Consume the unpacked block exactly.
+
+```
+varint  record count, 1 through 64
+repeat record count times:
+  (varint source offset, varint size) × 4     field_ids, method_ids, code, class_data
+  svarint debug shift
+  varint interval count, 0 through 4096
+  (varint start gap, svarint shift) × interval count
+  index map × 5                               field, method, string, type, proto
+```
+
+Offsets are absolute byte offsets in the original file. All ranges, including those across
+records, must be in ascending order without overlap, within the source and together at most
+33,554,432 bytes. Each of the first two sizes is a multiple of eight from 8 through 524,288.
+Code has at least 16 bytes. Class data may be empty. Fixed-width fields within these ranges are
+little-endian. A record has its own shifts and maps.
+
+Debug and interval shifts are signed 32-bit integers. Interval starts are cumulative sums of
+strictly positive gaps, starting from zero and never exceeding 2,147,483,647. Given a nonzero
+`code_off`, add the shift at the last start less than or equal to it, or zero before the first
+start. Leave zero offsets alone. Offset addition wraps at 32 bits.
+
+An index map covers 0 through 65535. Start at index −1 with shift 0. Read a `varint` gap. Zero
+ends the map. Otherwise advance the index by the gap, refusing an index above 65535, and add
+a nonzero `svarint` from −32768 through 32767 to the shift. Repeat. A shift takes effect at
+its index and lasts until the next change or the end of the map. An index maps to itself plus
+its effective shift, modulo 65536.
+
+### Member tables
+
+Start with a copy of each table. Visit its original eight-byte rows in ascending order from
+row zero. Write a row to its mapped field or method index if that index is in the table. Later
+writes win and untouched rows keep their original bytes. Map the first u16 as a type and the
+second as a type for fields or a proto for methods. Map the final u32 as a string if it is at
+most 65535, otherwise copy it unchanged.
+
+### Code
+
+The [DEX layout](https://source.android.com/docs/core/runtime/dex-format) and
+[Dalvik bytecode](https://source.android.com/docs/core/runtime/dalvik-bytecode) give the field
+names. The following walk defines exactly which bytes change, even for unrecognised opcodes.
+
+Start at byte zero of the code range. Each item has a 16-byte header. Read `tries_size` (u16 at
+6), add the debug shift to nonzero `debug_info_off` (u32 at 8), and read `insns_size` (u32 at
+12). The next `insns_size` two-byte units are its instructions. Take the low byte of each
+instruction's first unit as its opcode. A zero opcode with a nonzero high byte ends the walk
+of this item's instructions, leaving the rest of the units untouched.
+
+| Width in units | Opcodes in hex, inclusive |
+| --- | --- |
+| 5 | 18 |
+| 4 | fa, fb |
+| 3 | 03, 06, 09, 14, 17, 1b, 24–26, 2a–2c, 6e–72, 74–78, fc, fd |
+| 2 | 02, 05, 08, 13, 15-16, 19-1a, 1c, 1f-20, 22-23, 29, 2d-3d, 44-6d, 90-af, d0-e2, fe-ff |
+| 1 | all others |
+
+Map the second unit as a string for 1a, type for 1c, 1f, 20 and 22–25, field for 52–6d,
+and method for 6e–72 and 74–78. Leave all other instruction bytes alone.
+
+After the declared units, if `tries_size` is nonzero, round up to a four-byte boundary relative
+to the code range, skip eight bytes per try, then read the handler count. For each handler read
+a signed count, skip that count's absolute value of (type, address) pairs and skip one more
+address if the count is zero or negative. Handler values are unsigned LEB128 except the signed
+count, which is signed LEB128. Each ends within five bytes, retaining the low 32 bits. Counts
+must fit the remaining bytes. Handlers are left unchanged.
+
+Round up to a four-byte boundary for the next item. Final alignment padding may be incomplete.
+Stop with zero to three bytes remaining. Refuse a partial header, an instruction extending past
+its declared units or any read beyond the range.
+
+### Class data
+
+While four or more bytes remain, read four counts for static fields, instance fields, direct
+methods and virtual methods. Read that many entries for each group in order. An entry is an
+index gap, access flags and, for methods only, a `code_off`. Each value is a `varint` at most
+2,147,483,647. Leave counts, flags and any trailing one to three bytes unchanged.
+
+Start each group with original and mapped indices both zero. Add each gap to the original
+index, refusing a sum above 65535. Map that index as a field or method. Replace the gap with
+the new mapped index minus the previous mapped index, then remember the new mapped index even
+if the gap could not be replaced. Apply the interval shift above to each `code_off`. Replace a
+gap or offset only if the result is nonnegative as a signed 32-bit integer and its shortest
+varint occupies exactly the original number of bytes. Otherwise keep the original bytes.
+
 ## Payload
 
 ```
@@ -121,7 +216,7 @@ second size field, and only where the tree is no longer than the target.
 | stored | 0 | the bytes as they are, when packing made them bigger |
 | LZ77 + Huffman | 2 | matching, then canonical Huffman over the symbols |
 
-Code 1 is not part of version 1. Builds before the first release used it for the same matching
+Neither version allows code 1. Builds before the first release used it for the same matching
 without the entropy coding; no released Kiff wrote it, and a reader refuses it like any other
 encoding it does not know. Its stored size bounded nothing it could unpack to, which made it the one
 way for a few bytes of patch to name an allocation as large as the target.
@@ -246,7 +341,7 @@ extra bits included, and the last byte is padded with zero bits.
 3. Then symbols from the literal and length alphabet, until the end:
    - `0` to `255` is that byte;
    - `256` is the end, and by then the stream has produced exactly the size declared for it, the
-     content's or the tree's;
+     content's, the tree's or the remapping block's;
    - `257 + i` is a match whose length is `lengthBase[i]` plus `lengthExtra[i]` extra bits. A
      distance symbol `j` follows, for a distance of `distanceBase[j]` plus `distanceExtra[j]` extra
      bits. The distance may not reach back past the start, and the match copies one byte at a time,
@@ -304,6 +399,7 @@ of an error, or to carry bytes that nothing accounts for, which is where corrupt
 
 - a magic that is not `KIFF`, or a version it does not implement
 - a flag bit it does not recognise
+- a version-2 block that violates any of the [remapping rules](#dex-remapping-version-2)
 - a patcher code, region encoding, content encoding, delta opcode or text opcode it does not know
 - a varint wider than 64 bits, or a negative value where a size, count or length belongs
 - a region, a source range, the tree or the content longer than 2,147,483,647 bytes, unpacked or
@@ -326,7 +422,7 @@ of an error, or to carry bytes that nothing accounts for, which is where corrupt
   bits after the code lengths and the end symbol, which is what that match's length symbol, ten
   extra bits and distance symbol take at the least
 - content the tree does not use up, or any byte after the stored content
-- an LZ77 + Huffman stream, of content or of a tree, that over-subscribes its code space, reads a
+- an LZ77 + Huffman stream that over-subscribes its code space, reads a
   code no length assigns, ends mid-symbol, unpacks to anything but its declared size, or has
   anything after its end symbol, a set bit in the padding of its last byte included, or any stored
   byte at all for nothing
@@ -341,8 +437,9 @@ One bound a reader cannot derive: the target size is declared in the header, and
 corroborates it until the restore is done. A reader returning the result as an array allocates that
 much up front; restoring into a `RestoreTarget` does not, but the unpacked content, a packed tree
 and a `COLUMNS` region can each be as large as the target, and a patch can still name them. What
-this reader refuses keeps every allocation within the declared target size, or the source's own size
-for the range a `TEXT` or `COLUMNS` region reads. So for a patch from somewhere you do not control,
+this reader refuses bounds these allocations by the target size or the source's own size for the
+range a `TEXT` or `COLUMNS` region reads. Version 2 also allows up to 4 MiB of unpacked remapping
+data, 32 MiB of source ranges and fixed-size index tables. For a patch from an unknown source,
 check `Kiff.info(patch).targetSize` against what you are expecting before applying it.
 
 Those bounds hold region by region. Each `TEXT` or `COLUMNS` region reads its source range afresh,

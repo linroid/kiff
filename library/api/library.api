@@ -37,10 +37,13 @@ public final class com/linroid/kiff/KiffException$VerificationFailed : com/linro
 public final class com/linroid/kiff/KiffOptions {
 	public fun <init> ()V
 	public fun <init> (Lcom/linroid/kiff/delta/DeltaAlgorithm;Lcom/linroid/kiff/region/RegionPlanner;Lcom/linroid/kiff/container/ContainerRegistry;Lcom/linroid/kiff/text/LineDiffAlgorithm;)V
+	public fun <init> (Lcom/linroid/kiff/delta/DeltaAlgorithm;Lcom/linroid/kiff/region/RegionPlanner;Lcom/linroid/kiff/container/ContainerRegistry;Lcom/linroid/kiff/text/LineDiffAlgorithm;I)V
+	public synthetic fun <init> (Lcom/linroid/kiff/delta/DeltaAlgorithm;Lcom/linroid/kiff/region/RegionPlanner;Lcom/linroid/kiff/container/ContainerRegistry;Lcom/linroid/kiff/text/LineDiffAlgorithm;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lcom/linroid/kiff/delta/DeltaAlgorithm;Lcom/linroid/kiff/region/RegionPlanner;Lcom/linroid/kiff/container/ContainerRegistry;Lcom/linroid/kiff/text/LineDiffAlgorithm;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAlgorithm ()Lcom/linroid/kiff/delta/DeltaAlgorithm;
 	public final fun getContainers ()Lcom/linroid/kiff/container/ContainerRegistry;
 	public final fun getLineAlgorithm ()Lcom/linroid/kiff/text/LineDiffAlgorithm;
+	public final fun getMaxFormatVersion ()I
 	public final fun getPlanner ()Lcom/linroid/kiff/region/RegionPlanner;
 }
 

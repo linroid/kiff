@@ -3,6 +3,7 @@ package com.linroid.kiff
 import com.linroid.kiff.container.ContainerEncoder
 import com.linroid.kiff.container.ContainerFormat
 import com.linroid.kiff.delta.encodeWhole
+import com.linroid.kiff.dex.DexRemap
 import com.linroid.kiff.format.ByteWriter
 import com.linroid.kiff.format.Crc32
 import com.linroid.kiff.format.MAX_REGION_DEPTH
@@ -58,22 +59,55 @@ internal object PatchBuilder {
     val targetCrc = Crc32.compute(targetBytes.bytes)
 
     val chosen = structure ?: Structure.detect(targetBytes, options.containers)
-    val inputs = Inputs(sourceBytes, targetBytes, options, chosen.name)
-    val payload = when (chosen) {
-      Structure.Bytes -> inputs.payload(recorder, inputs::whole)
-      is Structure.Archive -> inputs.payload(recorder) { literals, costs ->
-        inputs.parts(chosen.format, literals, costs)
-      }
-      is Structure.Weighed -> inputs.weighed(chosen.format, recorder)
+    fun encode(view: ByteArraySource, remap: DexRemap.Candidate? = null): Encoding {
+      val costs = recorder?.let { ArrayList<RegionCost>() }
+      val inputs = Inputs(view, targetBytes, options, chosen.name)
+      val payload = inputs.encode(chosen, costs?.let { RegionRecorder(it::add) })
+      return Encoding(payload, remap?.prefix, costs.orEmpty(), remap?.recordSizes.orEmpty())
     }
 
+    // Compare complete encodings. Even accurate guesses can cost more to send than they save.
+    var best = encode(sourceBytes)
+    if (options.maxFormatVersion >= PatchFormat.DEX_REMAP && sourceCrc != targetCrc) {
+      val remap = DexRemap.prepare(sourceBytes, targetBytes, chosen, options.containers)
+      if (remap != null && remap.prefix.size < best.size) {
+        val alternative = encode(remap.source, remap)
+        if (alternative.size < best.size) best = alternative
+      }
+    }
+    if (recorder != null) best.report(recorder)
+    val payload = best.payload
+    val prefix = best.prefix
     val flags = if (payload.treePacked) FLAGS or PatchFormat.FLAG_PACKED_TREE else FLAGS
-    val out = ByteWriter(payload.bytes.size + HEADER_ESTIMATE)
+    val out = ByteWriter(payload.bytes.size + (prefix?.size ?: 0) + HEADER_ESTIMATE)
     PatchFormat.writeHeader(
-      out, chosen.id, sourceBytes.size, sourceCrc, targetBytes.size, targetCrc, flags
+      out, chosen.id, sourceBytes.size, sourceCrc, targetBytes.size, targetCrc, flags,
+      if (prefix == null) PatchFormat.VERSION else PatchFormat.DEX_REMAP
     )
+    if (prefix != null) out.writeBytes(prefix)
     out.writeBytes(payload.bytes)
     return out.toByteArray()
+  }
+
+  private class Encoding(
+    val payload: PatchPayload.Written,
+    val prefix: ByteArray?,
+    val costs: List<RegionCost>,
+    val recordSizes: Map<String, Int>
+  ) {
+    val size get() = payload.bytes.size.toLong() + (prefix?.size ?: 0)
+
+    fun report(recorder: RegionRecorder) {
+      // Attribute each unpacked mapping once, to its archive entry or the standalone code.
+      val remaining = recordSizes.toMutableMap()
+      for (cost in costs) {
+        val key = if (cost.kind == RegionKind.WHOLE) "code" else cost.name
+        val extra = remaining.remove(key)
+        recorder.record(
+          if (extra == null) cost else cost.copy(instructionBytes = cost.instructionBytes + extra)
+        )
+      }
+    }
   }
 
   private class Inputs(
@@ -82,6 +116,13 @@ internal object PatchBuilder {
     val options: KiffOptions,
     val name: String
   ) {
+    fun encode(chosen: Structure, recorder: RegionRecorder?): PatchPayload.Written = when (chosen) {
+      Structure.Bytes -> payload(recorder, ::whole)
+      is Structure.Archive -> payload(recorder) { literals, costs ->
+        parts(chosen.format, literals, costs)
+      }
+      is Structure.Weighed -> weighed(chosen.format, recorder)
+    }
 
     /** The target as one region, searched for in the whole source. */
     fun whole(literals: ByteWriter, recorder: RegionRecorder?): RegionNode {

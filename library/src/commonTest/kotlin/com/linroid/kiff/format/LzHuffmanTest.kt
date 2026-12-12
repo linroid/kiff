@@ -122,6 +122,29 @@ class LzHuffmanTest {
   }
 
   @Test
+  fun sparseReferencesPackAcrossBlocksAndWindowWraps() {
+    // Differences in rebuilt code. The same reference shifts recur after varying runs of zeroes,
+    // so a match that takes all the zeroes can leave the reference itself expensive to write.
+    val random = Random(51)
+    val data = ByteArray((1 shl 20) + 65_536 + 3)
+    var at = 0
+    while (at < data.size - 1) {
+      data[at] = random.nextInt(1, 32).toByte()
+      data[at + 1] = if (random.nextBoolean()) -1 else 0
+      at += 2 * random.nextInt(2, 9)
+    }
+    // Include long matches straddling a block boundary and a short final block.
+    data.fill(0, 60_000, 71_000)
+    val packed = LzHuffman.compress(data)
+    assertContentEquals(data, LzHuffman.decompress(packed, data.size))
+    val greedy = LzHuffman.estimate(data)
+    assertTrue(packed.size < greedy * 0.92, "packed to ${packed.size} bytes against $greedy greedy")
+    assertFailsWith<KiffException.InvalidPatch> {
+      LzHuffman.decompress(packed.copyOf(packed.size - 1), data.size)
+    }
+  }
+
+  @Test
   fun aSingleRepeatedByteRoundTrips() {
     // One symbol in the whole alphabet: the degenerate Huffman tree, where a naive builder gives a
     // zero-length code and the decoder never terminates.
