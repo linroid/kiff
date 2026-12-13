@@ -25,7 +25,7 @@ internal actual fun homeDirectory(): String = System.getProperty("user.home")
 
 /** The platforms a release attaches a native kiff for. */
 private val RELEASED_PLATFORMS =
-  setOf("linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64")
+  setOf("linux-x64", "linux-arm64", "macos-arm64", "windows-x64")
 
 internal actual val nativePlatform: String? = run {
   val os = System.getProperty("os.name").orEmpty()

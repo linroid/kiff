@@ -82,7 +82,7 @@ jobs:
         working-directory: dist
         run: |
           files=("kiff-$VERSION.zip" "kiff-$VERSION-windows-x64.zip")
-          for platform in linux-x64 linux-arm64 macos-arm64 macos-x64; do
+          for platform in linux-x64 linux-arm64 macos-arm64; do
             files+=("kiff-$VERSION-$platform.tar.gz")
           done
           for file in "${files[@]}"; do
@@ -113,11 +113,13 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/linroid/kiff/main/install.sh | bash
           ```
 
-          or download the archive for your platform: `kiff-X.Y.Z-PLATFORM.tar.gz` for
-          `linux-x64`, `linux-arm64`, `macos-arm64` and `macos-x64`, or
-          `kiff-X.Y.Z-windows-x64.zip`. Each holds `kiff` (`kiff.exe` for Windows), `LICENSE` and
-          `README.md` in a `kiff-X.Y.Z-PLATFORM` directory, with a `.sha256` beside the archive.
-          `kiff-X.Y.Z.zip` is the JVM build, for Java 17 or newer.
+          For a manual install, download `kiff-X.Y.Z-PLATFORM.tar.gz` for `linux-x64`,
+          `linux-arm64` or `macos-arm64`. On Windows, download `kiff-X.Y.Z-windows-x64.zip`.
+          Each archive holds `kiff` (`kiff.exe` for Windows), `LICENSE` and `README.md` in a
+          `kiff-X.Y.Z-PLATFORM` directory, with a `.sha256` beside the archive.
+
+          The native macOS library and CLI require Apple silicon. On Intel Macs, use the
+          JVM build `kiff-X.Y.Z.zip` with Java 17 or newer.
 
           Kiff 0.2.0 attached its executables bare, not in archives, so `kiff --use X.Y.Z` run from
           kiff 0.2.0 finds no executable in this release and runs its JVM zip instead, which needs

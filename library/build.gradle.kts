@@ -1,6 +1,7 @@
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.KotlinMultiplatform
 import java.util.concurrent.Callable
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
@@ -30,7 +31,6 @@ kotlin {
   iosSimulatorArm64()
 
   macosArm64()
-  macosX64()
 
   linuxX64()
   linuxArm64()
@@ -41,6 +41,7 @@ kotlin {
     browser()
   }
 
+  @OptIn(ExperimentalKotlinGradlePluginApi::class)
   applyDefaultHierarchyTemplate {
     // The POSIX file calls Apple and Linux share and Windows lacks.
     common {

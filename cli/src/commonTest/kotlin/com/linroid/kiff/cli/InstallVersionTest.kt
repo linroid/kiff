@@ -429,8 +429,6 @@ class InstallVersionTest {
   private fun list(dir: Path): List<String> =
     systemFileSystem.listOrNull(dir)?.map { it.name }?.sorted().orEmpty()
 
-  private val Path.parent get() = this.parent!!
-
   private companion object {
     const val BASE = "https://mirror.test/releases"
     const val PLATFORM = "test-x64"

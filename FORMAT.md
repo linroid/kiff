@@ -1,14 +1,15 @@
-# The Kiff patch format, version 2
+# The Kiff patch format, version 3
 
 A patch turns one file into another, byte for byte. This describes what is in one.
 
-This specification covers versions 1 and 2. Version 2 adds a DEX remapping block between the
-header and the payload. Both versions use the same flags, region tree and content encodings.
-The frozen patches in `FormatVectorsTest` and `DexRemapTest` exercise the two versions.
+This specification covers versions 1, 2 and 3. Version 2 adds source remapping and version 3
+uses a dictionary of reconstructed DEX sections. All versions share the flags, region tree
+and content encodings. The frozen patches in `FormatVectorsTest`, `DexRemapTest` and
+`DexDeltaTest` exercise all three versions.
 
 `varint` is LEB128: seven bits per byte, low group first, at most 64 bits. `svarint` is the same
-over a zig-zag encoding, so small negatives stay short. The only fixed-width integers are CRC-32s,
-and they are big-endian. The CRC is the one zip and zlib use (CRC-32/ISO-HDLC: reflected
+over a zig-zag encoding, so small negatives stay short. The fixed-width integers in the header are
+big-endian CRC-32s. The CRC is the one zip and zlib use (CRC-32/ISO-HDLC: reflected
 polynomial `0xEDB88320`, initial value and final XOR `0xFFFFFFFF`). Values inside a `COLUMNS`
 table are data rather than framing, and are read little-endian, as [COLUMNS](#columns) describes.
 
@@ -16,12 +17,13 @@ table are data rather than framing, and are read little-endian, as [COLUMNS](#co
 
 ```
 "KIFF"    4 bytes
-version   1 byte      = 1 or 2
+version   1 byte      = 1, 2 or 3
 patcher   1 byte      binary = 1, zip = 2, apk = 3: what the writer took the target to be
 flags     1 byte
 source    varint size, u32 CRC-32 (big-endian)
 target    varint size, u32 CRC-32 (big-endian)
 remap     only in version 2
+dictionary only in version 3
 payload
 ```
 
@@ -185,6 +187,43 @@ the new mapped index minus the previous mapped index, then remember the new mapp
 if the gap could not be replaced. Apply the interval shift above to each `code_off`. Replace a
 gap or offset only if the result is nonnegative as a signed 32-bit integer and its shortest
 varint occupies exactly the original number of bytes. Otherwise keep the original bytes.
+
+## DEX dictionary (version 3)
+
+Check the original source size and CRC-32 first. Decode the dictionary, append its sections
+virtually to the unchanged source, then apply the ordinary payload against that longer view.
+A copy can cross section boundaries. The header continues to describe the original source
+and the exact target. This version has no version-2 remapping block.
+
+```
+varint   source image count
+repeat for each source image
+  varint   absolute image start in source
+  (varint relative offset, varint length) × 9
+varint   target image count
+repeat for each target image
+  varint   zero-based preferred source image
+  (varint relative offset, varint length) × 12
+  varint   encoded stream length
+  bytes    one arithmetic stream of exactly that length
+```
+
+Each count is 1 through 8. The first nine sections are `code`, `field_ids`, `method_ids`,
+`string_ids`, `string_data`, `class_defs`, `class_data`, `type_list`, `proto_ids`. Targets add
+`type_ids`, `annotation_sets`, `annotations_dir`, in that order. Append in target record order,
+then section order. Relative offsets are DEX file offsets used to interpret internal pointers.
+Only source records address actual file ranges. Require all source ranges inside the file and
+every relative offset plus length at most 16 MiB. Limit total section lengths to 16 MiB
+separately for sources and targets. The target total also cannot exceed the target size.
+
+Only the two annotation sections can be empty. Both have lengths divisible by four. Code has
+at least 16 bytes. Fixed-width ID and class tables contain 1 through 65536 complete rows.
+Row widths are 4 for string and type IDs, 8 for fields and methods, 12 for prototypes and
+32 for class definitions. Section data uses little-endian integers.
+
+[The version 3 stream](DEX-STREAM.md) specifies the arithmetic coder, reconstruction order,
+contexts and validation. Each stream starts with fresh models. Search heuristics and the choice
+of matches belong to the writer. Decoding depends only on the ranges and encoded decisions.
 
 ## Payload
 
@@ -368,6 +407,10 @@ So a match is 4 to 4,119 bytes long. The distance symbols are deflate's thirty, 
 
 ## Applying without holding the files
 
+Source views are bounded independently of the region tree. Version 2 retains its remapped
+ranges. Version 3 retains its reconstructed dictionary and can release source sections and
+prediction tables before walking the tree.
+
 A patch describes its target in order, front to back, and addresses its source at arbitrary
 offsets. So a reader needs random access to the source and only somewhere to put the target - never
 either file in memory.
@@ -400,6 +443,7 @@ of an error, or to carry bytes that nothing accounts for, which is where corrupt
 - a magic that is not `KIFF`, or a version it does not implement
 - a flag bit it does not recognise
 - a version-2 block that violates any of the [remapping rules](#dex-remapping-version-2)
+- a version-3 block that violates the [dictionary rules](#dex-dictionary-version-3)
 - a patcher code, region encoding, content encoding, delta opcode or text opcode it does not know
 - a varint wider than 64 bits, or a negative value where a size, count or length belongs
 - a region, a source range, the tree or the content longer than 2,147,483,647 bytes, unpacked or

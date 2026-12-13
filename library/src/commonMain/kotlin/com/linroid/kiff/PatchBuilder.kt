@@ -3,6 +3,7 @@ package com.linroid.kiff
 import com.linroid.kiff.container.ContainerEncoder
 import com.linroid.kiff.container.ContainerFormat
 import com.linroid.kiff.delta.encodeWhole
+import com.linroid.kiff.dex.DexDelta
 import com.linroid.kiff.dex.DexRemap
 import com.linroid.kiff.format.ByteWriter
 import com.linroid.kiff.format.Crc32
@@ -75,6 +76,18 @@ internal object PatchBuilder {
         if (alternative.size < best.size) best = alternative
       }
     }
+    if (options.maxFormatVersion >= PatchFormat.DEX_DELTA && sourceCrc != targetCrc) {
+      val plan = DexDelta.prepare(sourceBytes, targetBytes, chosen, options.containers)
+      if (plan != null && plan.prefix.size < best.size) {
+        val costs = recorder?.let { ArrayList<RegionCost>() }
+        val inputs = Inputs(sourceBytes, targetBytes, options, chosen.name, plan.references)
+        val payload = inputs.encode(chosen, costs?.let { RegionRecorder(it::add) })
+        val next = Encoding(
+          payload, plan.prefix, costs.orEmpty(), plan.costs, PatchFormat.DEX_DELTA
+        )
+        if (next.size < best.size) best = next
+      }
+    }
     if (recorder != null) best.report(recorder)
     val payload = best.payload
     val prefix = best.prefix
@@ -82,7 +95,7 @@ internal object PatchBuilder {
     val out = ByteWriter(payload.bytes.size + (prefix?.size ?: 0) + HEADER_ESTIMATE)
     PatchFormat.writeHeader(
       out, chosen.id, sourceBytes.size, sourceCrc, targetBytes.size, targetCrc, flags,
-      if (prefix == null) PatchFormat.VERSION else PatchFormat.DEX_REMAP
+      best.version
     )
     if (prefix != null) out.writeBytes(prefix)
     out.writeBytes(payload.bytes)
@@ -93,12 +106,13 @@ internal object PatchBuilder {
     val payload: PatchPayload.Written,
     val prefix: ByteArray?,
     val costs: List<RegionCost>,
-    val recordSizes: Map<String, Int>
+    val recordSizes: Map<String, Int>,
+    val version: Int = if (prefix == null) PatchFormat.VERSION else PatchFormat.DEX_REMAP
   ) {
     val size get() = payload.bytes.size.toLong() + (prefix?.size ?: 0)
 
     fun report(recorder: RegionRecorder) {
-      // Attribute each unpacked mapping once, to its archive entry or the standalone code.
+      // Attribute each mapping or dictionary stream once to the entry or standalone code.
       val remaining = recordSizes.toMutableMap()
       for (cost in costs) {
         val key = if (cost.kind == RegionKind.WHOLE) "code" else cost.name
@@ -114,7 +128,8 @@ internal object PatchBuilder {
     val source: ByteArraySource,
     val target: ByteArraySource,
     val options: KiffOptions,
-    val name: String
+    val name: String,
+    val references: Map<Long, DexDelta.Reference> = emptyMap()
   ) {
     fun encode(chosen: Structure, recorder: RegionRecorder?): PatchPayload.Written = when (chosen) {
       Structure.Bytes -> payload(recorder, ::whole)
@@ -147,7 +162,8 @@ internal object PatchBuilder {
       literals: ByteWriter,
       recorder: RegionRecorder?
     ): RegionNode = ContainerEncoder(
-      source, target, options.algorithm, options.planner, options.lineAlgorithm, options.containers
+      source, target, options.algorithm, options.planner, options.lineAlgorithm, options.containers,
+      references
     ).encode(format, literals, recorder)
 
     /**

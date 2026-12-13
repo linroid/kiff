@@ -1,5 +1,6 @@
 package com.linroid.kiff
 
+import com.linroid.kiff.dex.DexDelta
 import com.linroid.kiff.dex.DexRemap
 import com.linroid.kiff.format.ByteReader
 import com.linroid.kiff.format.Crc32
@@ -15,7 +16,7 @@ import com.linroid.kiff.io.toIntIndex
  * Applies patches, every one the same way: what the target was taken to be when the patch was
  * built is recorded in its tree, so nothing here needs to know it.
  *
- * Applying reads the source a chunk at a time. Format 2 keeps the remapped slices in memory.
+ * Applying reads the source a chunk at a time. Formats 2 and 3 keep the transformed ranges.
  */
 internal object PatchRestorer {
 
@@ -66,9 +67,11 @@ internal object PatchRestorer {
     reader: ByteReader,
     target: RestoreTarget
   ) {
-    val view = if (header.version == PatchFormat.DEX_REMAP) {
-      DexRemap.read(source, reader)
-    } else source
+    val view = when (header.version) {
+      PatchFormat.DEX_REMAP -> DexRemap.read(source, reader)
+      PatchFormat.DEX_DELTA -> DexDelta.read(source, reader, header.targetSize)
+      else -> source
+    }
     val targetCrc = PatchPayload.apply(
       source = view,
       patch = patch,

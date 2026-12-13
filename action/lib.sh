@@ -73,21 +73,12 @@ entry_outside() {
 # This runner's platform as a Kiff release names its executables, such as linux-x64, or nothing
 # where a release has none, read from RUNNER_OS and RUNNER_ARCH.
 runner_platform() {
-  local os arch
-  case ${RUNNER_OS:-} in
-    Linux) os=linux ;;
-    macOS) os=macos ;;
-    Windows) os=windows ;;
-    *) return 0 ;;
+  case ${RUNNER_OS:-}-${RUNNER_ARCH:-} in
+    Linux-X64) printf '%s' linux-x64 ;;
+    Linux-ARM64) printf '%s' linux-arm64 ;;
+    macOS-ARM64) printf '%s' macos-arm64 ;;
+    Windows-X64) printf '%s' windows-x64 ;;
   esac
-  case ${RUNNER_ARCH:-} in
-    X64) arch=x64 ;;
-    ARM64) arch=arm64 ;;
-    *) return 0 ;;
-  esac
-  if [[ $os-$arch != windows-arm64 ]]; then
-    printf '%s' "$os-$arch"
-  fi
 }
 
 # The ref the action was loaded from: $1, which action.yml passes from github.action_ref, when the

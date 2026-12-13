@@ -141,17 +141,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Build the executables
-        run: |
-          ./gradlew -Pversion="$VERSION" \
-            :cli:linkReleaseExecutableMacosArm64 :cli:linkReleaseExecutableMacosX64
+      - name: Build the executable
+        run: ./gradlew -Pversion="$VERSION" :cli:linkReleaseExecutableMacosArm64
 
-      - name: Strip them and name them by platform
+      - name: Strip the executable and name it by platform
         run: |
           mkdir dist
           bin=cli/build/bin
           cp "$bin/macosArm64/releaseExecutable/kiff.kexe" "dist/kiff-$VERSION-macos-arm64"
-          cp "$bin/macosX64/releaseExecutable/kiff.kexe" "dist/kiff-$VERSION-macos-x64"
           strip dist/*
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -188,7 +185,7 @@ jobs:
       - name: Pack each executable
         run: |
           mkdir dist
-          for platform in linux-x64 linux-arm64 macos-arm64 macos-x64 windows-x64; do
+          for platform in linux-x64 linux-arm64 macos-arm64 windows-x64; do
             exe=''
             if [[ $platform == windows-* ]]; then
               exe=.exe
@@ -245,9 +242,6 @@ jobs:
             archive: .tar.gz
           - platform: macos-arm64
             runner: macos-latest
-            archive: .tar.gz
-          - platform: macos-x64
-            runner: macos-15-intel
             archive: .tar.gz
           - platform: windows-x64
             runner: windows-latest

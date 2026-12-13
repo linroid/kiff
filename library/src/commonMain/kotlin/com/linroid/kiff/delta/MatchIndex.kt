@@ -14,7 +14,8 @@ package com.linroid.kiff.delta
 internal class MatchIndex(
   val source: ByteArray,
   private val from: Int = 0,
-  private val to: Int = source.size
+  private val to: Int = source.size,
+  codeUnits: Boolean = false
 ) {
 
   private val span = to - from
@@ -33,6 +34,7 @@ internal class MatchIndex(
    * groups they belong to, and those already sit in the finest band.
    */
   private val stride: Int = when {
+    codeUnits -> 2 // DEX instructions always start on a two-byte boundary.
     span <= 32 shl 20 -> 4
     span <= 256 shl 20 -> 8
     else -> 16
@@ -111,6 +113,17 @@ internal class MatchIndex(
       probes++
     }
     return best.length >= RollingHash.WINDOW
+  }
+
+  /** Enumerate a bounded chain so the caller can score approximate matches. */
+  inline fun candidates(hash: Int, limit: Int, visit: (Int) -> Unit) {
+    if (blockCount == 0) return
+    var block = head[RollingHash.mix(hash, tableBits)]
+    var probes = 0
+    while (block >= 0 && probes++ < limit) {
+      visit(from + block * stride)
+      block = next[block]
+    }
   }
 
   /** Extends a match backwards, without crossing [targetFloor] or the start of the source. */
