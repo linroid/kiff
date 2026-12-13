@@ -107,7 +107,7 @@ platform() {
 expect 'Linux on x64' linux-x64 "$(platform Linux X64)"
 expect 'Linux on arm64' linux-arm64 "$(platform Linux ARM64)"
 expect 'macOS on Apple silicon' macos-arm64 "$(platform macOS ARM64)"
-expect 'macOS on Intel' macos-x64 "$(platform macOS X64)"
+expect 'macOS on Intel uses the JVM zip' '' "$(platform macOS X64)"
 expect 'Windows on x64' windows-x64 "$(platform Windows X64)"
 expect 'Windows on arm64, which has no executable' '' "$(platform Windows ARM64)"
 expect 'A 32-bit runner' '' "$(platform Linux X86)"

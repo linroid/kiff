@@ -66,7 +66,7 @@ class PlatformTest {
   @Test
   fun namesItsPlatformAsReleasesDo() {
     val platform = nativePlatform ?: return
-    val names = setOf("linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64")
+    val names = setOf("linux-x64", "linux-arm64", "macos-arm64", "windows-x64")
     assertTrue(platform in names, platform)
     assertEquals(isWindows, platform.startsWith("windows"))
   }

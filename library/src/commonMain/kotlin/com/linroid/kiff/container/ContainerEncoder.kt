@@ -3,6 +3,7 @@ package com.linroid.kiff.container
 import com.linroid.kiff.delta.DeltaAlgorithm
 import com.linroid.kiff.delta.DeltaScanner
 import com.linroid.kiff.delta.DeltaWriter
+import com.linroid.kiff.dex.DexDelta
 import com.linroid.kiff.format.ByteWriter
 import com.linroid.kiff.format.ColumnTransform
 import com.linroid.kiff.format.LzHuffman
@@ -47,7 +48,8 @@ internal class ContainerEncoder(
   private val algorithm: DeltaAlgorithm,
   private val planner: RegionPlanner,
   private val lineAlgorithm: LineDiffAlgorithm,
-  private val registry: ContainerRegistry
+  private val registry: ContainerRegistry,
+  private val references: Map<Long, DexDelta.Reference> = emptyMap()
 ) {
 
   private val source: ByteArray = sourceSource.bytes
@@ -167,6 +169,10 @@ internal class ContainerEncoder(
     literals: ByteWriter,
     depth: Int
   ): Encoded {
+    val ref = references[child.from]
+    if (ref != null && ref.length.toLong() == child.size) {
+      return copyOf(ref.offset, child.size)
+    }
     if (counterpart == null) {
       // Searching the whole source means indexing it; only worth it for a substantial region.
       if (child.size < MIN_SEARCHABLE) return Encoded(raw(child.from, child.to, literals))

@@ -97,12 +97,11 @@ detect_platform() {
     *) error "Unsupported operating system: $os" ;;
   esac
   arch="$(uname -m)"
-  case "$arch" in
-    x86_64 | amd64) arch="x64" ;;
-    aarch64 | arm64) arch="arm64" ;;
-    *) return 0 ;;
+  case "$os-$arch" in
+    linux-x86_64 | linux-amd64) printf '%s' linux-x64 ;;
+    linux-aarch64 | linux-arm64) printf '%s' linux-arm64 ;;
+    macos-aarch64 | macos-arm64) printf '%s' macos-arm64 ;;
   esac
-  printf '%s-%s' "$os" "$arch"
 }
 
 # --- Resolve version -------------------------------------------------------

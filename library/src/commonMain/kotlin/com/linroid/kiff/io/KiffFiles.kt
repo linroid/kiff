@@ -138,7 +138,7 @@ public object KiffFiles {
       syncToDisk(directory)
     } catch (e: Throwable) {
       // The failure being reported is the one that matters; a leftover temporary file is not.
-      runCatching { systemFileSystem.delete(temporary, mustExist = false) }
+      val _ = runCatching { systemFileSystem.delete(temporary, mustExist = false) }
       throw e
     }
   }

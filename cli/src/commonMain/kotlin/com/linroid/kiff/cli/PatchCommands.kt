@@ -37,7 +37,7 @@ class CreateCommand : KiffCommand(name = "create") {
 
 internal fun CliktCommand.patchOptions() = option(
   "--max-format",
-  help = "Highest patch format the installed reader accepts (default 2, use 1 for Kiff 1.x)"
+  help = "Highest patch format the installed reader accepts (default 3, use 2 for Kiff 2.x)"
 ).convert("VERSION") {
   val version = it.toIntOrNull()
   if (version == null || version !in Kiff.readableFormats) {

@@ -15,8 +15,8 @@ file byte for byte from the first one plus that patch.
 ### Using the library
 
 Kiff is on Maven Central as `com.linroid.kiff:kiff`. Below, `<version>` is the latest release, which
-the Maven Central badge above shows. It targets JVM, JS, iOS, macOS, Linux and Windows from one
-source set, so a multiplatform project adds it to `commonMain`:
+the Maven Central badge above shows. Kiff targets JVM, JS, iOS, macOS on Apple silicon, Linux
+and Windows. Add it to `commonMain` in a multiplatform project.
 
 ```kotlin
 kotlin {
@@ -91,18 +91,18 @@ val restored = Kiff.applyPatch(source, patch)  // == target, byte for byte
 curl -fsSL https://raw.githubusercontent.com/linroid/kiff/main/install.sh | bash
 ```
 
-That installs the latest release's executable for your machine into `~/.kiff` and links `kiff`
-into `/usr/local/bin`. It is one file, a download of about 1 to 1.5 MB, on Linux or macOS on x64 or
-arm64, and needs nothing else. Give bash `KIFF_VERSION` to pin a release, as in
-`| KIFF_VERSION=X.Y.Z bash`, and `KIFF_INSTALL` to put the link somewhere else, such as
-`$HOME/.local/bin`. A release without an executable for your machine, such as 0.1.0, which has none,
-is installed from its JVM zip instead, which runs on Java 17 or newer; the script says so, and does
-not install Java.
+The script installs the latest release in `~/.kiff` and links `kiff` into `/usr/local/bin`.
+It uses a native executable on Linux x64, Linux arm64 and Apple silicon Macs. On Intel Macs,
+or when a release has no executable for your machine, it installs the JVM zip. The script
+reports when it uses the JVM build. You'll need Java 17 or newer installed separately.
+
+Set `KIFF_VERSION` to pin a release, as in `| KIFF_VERSION=X.Y.Z bash`. Set `KIFF_INSTALL`
+to put the link somewhere else, such as `$HOME/.local/bin`.
 
 Without the script, download the archive for your platform from the
 [latest release](https://github.com/linroid/kiff/releases/latest):
 `kiff-<version>-linux-x64.tar.gz`, `kiff-<version>-linux-arm64.tar.gz`,
-`kiff-<version>-macos-arm64.tar.gz`, `kiff-<version>-macos-x64.tar.gz` or
+`kiff-<version>-macos-arm64.tar.gz` or
 `kiff-<version>-windows-x64.zip`. Each holds a `kiff-<version>-<platform>` directory with `kiff`
 (`kiff.exe` for Windows), `LICENSE` and `README.md`. Check it against the `.sha256` beside it -
 which guards against a corrupt download, not a substituted one, since both come from the release -
@@ -179,10 +179,10 @@ Kiff.createPatch("foo-1.0.apk", "foo-1.1.apk", "foo.kiff")
 Kiff.applyPatch("foo-1.0.apk", "foo.kiff", "foo-1.1-restored.apk")
 ```
 
-The new reader accepts formats 1 and 2. By default Kiff uses format 2 only when remapping
-DEX references makes the complete patch smaller. The **installed** app applies the update.
-For a base release that embeds Kiff 1.x, cap the writer at format 1, including for the update
-that first installs the new reader.
+The reader accepts formats 1, 2 and 3. By default Kiff compares complete patches and keeps
+the smallest. Format 3 can reuse methods across DEX files even when references, registers and
+the order of methods change together. The **installed** app applies the update. Cap the writer
+at format 2 for Kiff 2.x or format 1 for Kiff 1.x, including the update that installs a new reader.
 
 ```kotlin
 val patch = Kiff.createPatch(source, target, KiffOptions(maxFormatVersion = 1))
@@ -240,7 +240,8 @@ $ kiff info foo.patch
 
 `create` reads each file the way [the library](#how-structure-is-detected) does.
 
-Use `kiff create --max-format 1 old.apk new.apk update.kiff` for Kiff 1.x installs.
+Use `kiff create --max-format 2 old.apk new.apk update.kiff` for Kiff 2.x installs. Pass
+`--max-format 1` for Kiff 1.x.
 `release` and `explain` accept the same option. The default limit is 2. `info` and `apply`
 read the version from the patch. A release manifest lists the actual format of each patch.
 
@@ -406,16 +407,15 @@ app you update. A newer Kiff reads every patch an older one wrote, which
 `FormatVectorsTest` holds each build to with patches frozen in the released format, so a patch from
 the oldest one applies on every later app as well.
 
-The first run of a version downloads it from its GitHub release with `curl`, which has to be
-installed. It takes the executable built for this machine, with `PLATFORM` one of `linux-x64`,
-`linux-arm64`, `macos-arm64`, `macos-x64` and `windows-x64`: from its archive,
-`kiff-VERSION-PLATFORM.tar.gz`, unpacked with the system's `tar`, or `kiff-VERSION-windows-x64.zip`;
-failing that, bare, as 0.2.0 attached it, `kiff-VERSION-PLATFORM` (`.exe` for Windows); and
-otherwise `kiff-VERSION.zip`, the JVM build, as for 0.1.0, which has no other. Whichever it takes
-is refused unless it matches the `.sha256` beside it (a guard against corruption rather than
-substitution: the checksum comes from the same release as the file), as is an archive with anything
-outside its
-`kiff-VERSION-PLATFORM` directory, and the executable is installed as
+On first use, Kiff downloads the requested GitHub release with `curl`. On `linux-x64`,
+`linux-arm64` and `macos-arm64`, it unpacks `kiff-VERSION-PLATFORM.tar.gz` with the system's
+`tar`. On Windows x64, it unpacks `kiff-VERSION-windows-x64.zip` itself. If the archive is
+missing, Kiff looks for a bare executable, as shipped in 0.2.0. If neither is available,
+or on an Intel Mac, it uses `kiff-VERSION.zip`, the JVM build.
+
+Kiff checks each download against the `.sha256` beside it. Both come from the same release,
+so this check detects corruption but cannot authenticate the publisher. Kiff rejects native
+archives with entries outside the `kiff-VERSION-PLATFORM` directory. It installs the executable as
 `$KIFF_HOME/versions/VERSION/bin/kiff`, with `KIFF_HOME` at `~/.kiff` unless set. It is put
 together beside that directory and renamed into place, so an interrupted or concurrent run never
 leaves half a version there, and every later run starts the installed copy without the network.
@@ -603,12 +603,11 @@ downloaded, such as a draft, as that release's version. Use `v1`, a release tag 
 branch. With `kiff-version` set, the action itself can move ahead of your apps, since the format
 comes from the kiff it runs.
 
-For a mix of Kiff 1.x and 2.x installs, pin the action's `kiff-version` to the reader in each
-source release, or use the oldest supported writer for the whole group. A 1.x reader refuses a
-format-2 patch. A 2.x reader applies both versions. When running the CLI directly, group the
-1.x sources in a `release --max-format 1` invocation. Use separate manifests for separate runs
-against the same target and combine their patch lists before publishing. A second run with the
-same manifest replaces that target's entry.
+For a mix of reader versions, pin the action's `kiff-version` to the reader in each source
+release. The source release determines which patch formats the updater can apply. When running
+the CLI directly, group sources by the highest format they accept and set `release --max-format`
+accordingly. Use separate manifests for separate runs against the same target and combine their
+patch lists before publishing. A second run with the same manifest replaces that target's entry.
 
 Kiff after 0.2 packs a patch's region tree wherever that makes the patch smaller. That matters most
 for text: it took 10-19% off patches between 110 MiB R8 mapping files, against 1.0-1.5% off those
@@ -684,15 +683,15 @@ but changes with every Kiff release. Kiff 0.1.0 reads every file as plain bytes 
 
 ## How a patch is built
 
-[`FORMAT.md`](FORMAT.md) specifies both versions. `FormatVectorsTest` and `DexRemapTest` apply
-frozen patches to their original inputs and check the result byte for byte.
+[`FORMAT.md`](FORMAT.md) specifies all three versions. `FormatVectorsTest`, `DexRemapTest` and
+`DexDeltaTest` apply frozen patches and check the result byte for byte.
 
 ```
 "KIFF"  4 bytes
 version 1 byte     patcher 1 byte       flags 1 byte
 source  varint size + CRC-32
 target  varint size + CRC-32
-remap   format 2 only, changes the source view for the tree
+prefix  format 2 remaps the source, format 3 appends reconstructed DEX sections
 tree    region tree, each region checksummed, packed where that is smaller
 content literals, packed with a built-in LZ77 + Huffman codec
 ```
@@ -708,9 +707,15 @@ offsets in a private view of the original file. The ordinary delta corrects any 
 errors. The source checksum still covers the original file and the target checksum covers
 every restored byte, including the APK signature.
 
-This costs an additional encode and a copy of the source when a mapping looks promising.
-Kiff compares both complete patches, counting the compressed mapping, and keeps format 1 on
-a tie. The mapping is optional for the writer. An unfamiliar layout can use the usual delta.
+Format 3 searches across stored DEX entries. A first pass matches instruction sequences and
+learns likely reference translations. A second pass uses those translations to distinguish
+similar methods. The patch records matched ranges, corrections, and the information needed to
+rebuild the associated tables. The region tree copies those reconstructed sections from a
+temporary dictionary. No DEX search runs on the device.
+
+The extra searches and encodes take build time and memory. Kiff compares the complete results,
+including the prefix, and keeps the older format on a tie. Unrecognised layouts and sections
+outside the dictionary budget use the usual delta.
 
 Each node of the tree covers a run of target bytes and says how it is described:
 
@@ -940,7 +945,9 @@ on `Kiff` are conveniences over `ByteArraySource`.
 
 A streamed restore writes the target front to back and reads ranges of the source on demand.
 Format 2 also holds up to 32 MiB of remapped source ranges. Processing the mapping takes up to
-4 MiB of unpacked mapping data plus temporary lookup tables.
+4 MiB of unpacked mapping data plus temporary lookup tables. Format 3 uses up to 16 MiB each
+of source sections and reconstructed sections, plus temporary lookup tables, span records and
+arithmetic coding state. Only the reconstructed sections need to survive into the tree walk.
 
 ```kotlin
 Kiff.applyPatch(sourceFile, patch, target)   // target is a RestoreTarget
@@ -1029,7 +1036,7 @@ Everything a caller needs is in `com.linroid.kiff`; the subpackages are the piec
 | --- | --- |
 | `com.linroid.kiff` | `Kiff`, `KiffOptions`, `KiffReports`, `PatchInfo`, `PatcherId`, `KiffException` |
 | `.delta` | the algorithm seam - `DeltaAlgorithm`, `DeltaScanner`, `DeltaSink` - plus the bundled rolling-hash search and the instruction codec |
-| `.dex` | DEX reference matching and format-2 source remapping |
+| `.dex` | DEX matching, source remapping and section dictionaries |
 | `.io` | `SeekableSource`, `ByteArraySource`, `fileSource`, whole-file helpers |
 | `.format` | the patch container and its primitives: varint I/O, CRC-32, the content codec |
 | `.zip` / `.apk` | archive parsing and region encoding, each with the report type `KiffReports` returns |
@@ -1037,11 +1044,11 @@ Everything a caller needs is in `com.linroid.kiff`; the subpackages are the piec
 
 ## Targets
 
-The library: `jvm`, `iosArm64`, `iosSimulatorArm64`, `macosArm64`, `macosX64`, `linuxX64`,
-`linuxArm64`, `mingwX64`, `js(nodejs, browser)`.
+The library targets `jvm`, `iosArm64`, `iosSimulatorArm64`, `macosArm64`, `linuxX64`,
+`linuxArm64`, `mingwX64` and `js(nodejs, browser)`.
 
-The CLI: an executable each for `linuxX64`, `linuxArm64`, `macosArm64`, `macosX64` and `mingwX64`,
-built with Kotlin/Native, and the `jvm` build for anywhere else Java 17 runs.
+The CLI ships native executables for `linuxX64`, `linuxArm64`, `macosArm64` and `mingwX64`,
+plus the `jvm` build for anywhere Java 17 runs.
 
 Kiff addresses both files through `SeekableSource` rather than reading them as streams, because a
 delta copies from arbitrary source offsets. Until the bundled search is converted to bounded memory,
@@ -1091,7 +1098,7 @@ A release's version is its tag. Nothing in the source names a version: any build
    the same bytes. Each archive is unpacked on a machine of its own platform, which checks that it
    says `kiff X.Y.Z`, restores a patch exactly, and hands `kiff --use` over to a release of each
    kind. It then attaches `kiff-X.Y.Z-linux-x64.tar.gz`, `kiff-X.Y.Z-linux-arm64.tar.gz`,
-   `kiff-X.Y.Z-macos-arm64.tar.gz`, `kiff-X.Y.Z-macos-x64.tar.gz`, `kiff-X.Y.Z-windows-x64.zip` and
+   `kiff-X.Y.Z-macos-arm64.tar.gz`, `kiff-X.Y.Z-windows-x64.zip` and
    `kiff-X.Y.Z.zip`, each with a `.sha256`, to a draft release for the tag, whose notes start with
    what they are. It refuses any other tag and a `-SNAPSHOT`, and can be re-run by hand for an
    existing tag whose source builds the executables.

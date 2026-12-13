@@ -2,7 +2,22 @@ package com.linroid.kiff.dex
 
 import com.linroid.kiff.KiffException
 
-internal fun invalidDex(): Nothing = throw KiffException.InvalidPatch("Invalid dex remapping")
+internal fun invalidDex(): Nothing = throw KiffException.InvalidPatch("Invalid DEX data")
+
+/** The ordinal of an offset in a sorted table, or -1 if the offset is not a boundary. */
+internal fun IntArray.rankOf(offset: Int, count: Int = size): Int {
+  var low = 0
+  var high = count
+  while (low < high) {
+    val mid = (low + high) ushr 1
+    when {
+      this[mid] < offset -> low = mid + 1
+      this[mid] > offset -> high = mid
+      else -> return mid
+    }
+  }
+  return -1
+}
 
 internal fun ByteArray.u16(at: Int): Int =
   (this[at].toInt() and 255) or ((this[at + 1].toInt() and 255) shl 8)
@@ -27,7 +42,9 @@ internal fun ByteArray.put32(at: Int, value: Int) {
 internal class DexCode(private val bytes: ByteArray) {
   private var at = 0
 
-  inline fun walk(visit: (kind: Int, offset: Int) -> Unit) {
+  inline fun walk(visit: (kind: Int, offset: Int) -> Unit) = walk(null, visit)
+
+  inline fun walk(opcodes: ByteArray?, visit: (kind: Int, offset: Int) -> Unit) {
     while (bytes.size - at >= 16) {
       val tries = bytes.u16(at + 6)
       val units = bytes.i32(at + 12)
@@ -38,6 +55,12 @@ internal class DexCode(private val bytes: ByteArray) {
       while (at < end) {
         val opcode = bytes[at].toInt() and 255
         if (opcode == 0 && bytes[at + 1] != 0.toByte()) break
+        if (opcodes != null) {
+          opcodes[at] = opcode.toByte()
+          if (opcode in 0x6e..0x72 || opcode in 0x74..0x78) {
+            opcodes[at + 1] = (bytes[at + 1].toInt() and 0xf0).toByte()
+          }
+        }
         val width = width(opcode) * 2
         if (width > end - at) invalidDex()
         when (opcode) {

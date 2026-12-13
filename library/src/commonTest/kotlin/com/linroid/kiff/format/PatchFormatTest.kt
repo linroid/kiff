@@ -27,12 +27,12 @@ class PatchFormatTest {
   @Test
   fun unknownVersionsAreRejected() {
     val patch = Kiff.createPatch(source, target)
-    val future = patch.copyOf().also { it[VERSION_BYTE] = 3 }
+    val future = patch.copyOf().also { it[VERSION_BYTE] = 4 }
     val failure = assertFailsWith<KiffException.InvalidPatch> {
       Kiff.applyPatch(source, future)
     }
-    assertTrue("version 3" in failure.message.orEmpty(), failure.message.orEmpty())
-    assertFailsWith<IllegalArgumentException> { KiffOptions(maxFormatVersion = 3) }
+    assertTrue("version 4" in failure.message.orEmpty(), failure.message.orEmpty())
+    assertFailsWith<IllegalArgumentException> { KiffOptions(maxFormatVersion = 4) }
     assertFailsWith<IllegalArgumentException> { KiffOptions(maxFormatVersion = 0) }
   }
 
@@ -85,9 +85,9 @@ class PatchFormatTest {
     assertTrue(written in Kiff.readableFormats)
     // The version unknownVersionsAreRejected shows refused: an updater skipping by this set has to
     // skip exactly what applyPatch would turn down.
-    assertFalse(3 in Kiff.readableFormats)
+    assertFalse(4 in Kiff.readableFormats)
     // A packed tree is a flag within version 1, not a version of its own.
-    assertEquals(setOf(1, 2), Kiff.readableFormats)
+    assertEquals(setOf(1, 2, 3), Kiff.readableFormats)
   }
 
   @Test

@@ -13,7 +13,7 @@ import com.linroid.kiff.PatcherId
  * flags   1 byte
  * varint  source size    u32 source CRC-32
  * varint  target size    u32 target CRC-32
- * source remapping (version 2 only)
+ * source remapping (version 2) or section dictionary (version 3)
  * payload region tree and content
  * ```
  *
@@ -28,10 +28,11 @@ internal object PatchFormat {
   /** The original format, still used whenever no source remapping is needed. */
   const val VERSION = 1
   const val DEX_REMAP = 2
-  const val LATEST = DEX_REMAP
+  const val DEX_DELTA = 3
+  const val LATEST = DEX_DELTA
 
   /** Versions this build can read. */
-  val SUPPORTED = setOf(VERSION, DEX_REMAP)
+  val SUPPORTED = setOf(VERSION, DEX_REMAP, DEX_DELTA)
 
   private val magic = byteArrayOf(0x4B, 0x49, 0x46, 0x46)
 

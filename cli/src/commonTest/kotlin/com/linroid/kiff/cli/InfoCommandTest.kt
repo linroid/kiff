@@ -33,7 +33,7 @@ class InfoCommandTest {
     val created = capture("create", "--max-format", "1", source, target, patch)
     assertEquals(0, created.status, created.err)
     assertTrue("format v1" in created.out)
-    val rejected = capture("create", "--max-format", "3", source, target, patch)
+    val rejected = capture("create", "--max-format", "4", source, target, patch)
     assertTrue(rejected.status != 0)
     assertTrue("--max-format" in rejected.err, rejected.err)
   }
